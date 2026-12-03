@@ -18,18 +18,34 @@ from backend.main import create_app
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _hostname(monkeypatch):
+    monkeypatch.setattr("backend.api.security.socket.gethostname", lambda: "mymac")
+    monkeypatch.delenv("FOTOXI_TRUSTED_HOSTS", raising=False)
+
+
 @pytest.mark.parametrize("host", [
     "localhost:8001", "127.0.0.1:8001", "[::1]:8001", "100.124.1.2:8001",
-    "192.168.1.10", "tmbp:8001", "test", "mymac.local:8001",
+    "192.168.1.10", "mymac:8001", "mymac.local:8001",
     "tmbp.tail1234.ts.net", "foo.localhost:5173",
 ])
 def test_trusted_hosts(host):
     assert host_is_trusted(host)
 
 
-@pytest.mark.parametrize("host", ["", "attacker.example", "evil.com:8001", "localhost:notaport"])
+@pytest.mark.parametrize("host", [
+    "", "attacker.example", "evil.com:8001", "localhost:notaport",
+    # A LAN attacker can answer for these via mDNS / a DHCP search domain
+    "printer.local", "intranet:8001", "test",
+])
 def test_untrusted_hosts(host):
     assert not host_is_trusted(host)
+
+
+def test_magicdns_short_name_via_env(monkeypatch):
+    assert not host_is_trusted("tmbp:8001")
+    monkeypatch.setenv("FOTOXI_TRUSTED_HOSTS", "tmbp")
+    assert host_is_trusted("tmbp:8001")
 
 
 def test_extra_trusted_host_from_env(monkeypatch):
@@ -101,9 +117,9 @@ def test_cross_origin_websocket_rejected(app):
 
     with TestClient(app, base_url="http://localhost:8001") as tc:
         with pytest.raises(WebSocketDisconnect):
-            with tc.websocket_connect("/api/ws", headers={"Origin": "https://evil.example"}):
+            with tc.websocket_connect("ws://localhost:8001/api/ws", headers={"Origin": "https://evil.example"}):
                 pass
-        with tc.websocket_connect("/api/ws", headers={"Origin": "http://localhost:8001"}):
+        with tc.websocket_connect("ws://localhost:8001/api/ws", headers={"Origin": "http://localhost:8001"}):
             pass
 
 

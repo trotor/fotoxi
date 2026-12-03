@@ -21,7 +21,7 @@ async def app():
 @pytest_asyncio.fixture
 async def client(app):
     """Create an httpx AsyncClient with ASGI transport."""
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as ac:
         yield ac
 
 

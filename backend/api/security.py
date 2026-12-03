@@ -6,10 +6,12 @@ other machines on the network, see issue #66) comes from two checks:
 * **Host check (DNS rebinding).** A malicious site can point its own domain
   at 127.0.0.1 and then read the API as "same origin". Requests are only
   served when the ``Host`` header names something a rebinding attacker
-  cannot control: an IP literal, a single-label name (``localhost``, a
-  MagicDNS short name), ``*.localhost``, ``*.local``, ``*.ts.net``, or a
-  name listed in the ``FOTOXI_TRUSTED_HOSTS`` environment variable
-  (comma-separated, e.g. a reverse-proxy domain).
+  cannot answer DNS for: an IP literal, ``localhost`` / ``*.localhost``,
+  ``*.ts.net`` (Tailscale's DNS), this machine's own hostname (short and
+  ``.local``), or a name listed in the ``FOTOXI_TRUSTED_HOSTS`` environment
+  variable (comma-separated, e.g. a MagicDNS short name or a proxy domain).
+  Other single-label and ``.local`` names are refused: a LAN attacker can
+  answer for those via mDNS or a DHCP search domain.
 * **Origin check (CSRF, cross-site WebSocket).** State-changing requests and
   WebSocket handshakes coming from a browser must originate from the page
   itself. Requests without an ``Origin`` header (curl, the CLI) are allowed.
@@ -23,11 +25,12 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import socket
 from typing import Optional
 from urllib.parse import urlsplit
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-_TRUSTED_SUFFIXES = (".localhost", ".local", ".ts.net")
+_TRUSTED_SUFFIXES = (".localhost", ".ts.net")
 _LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 
 SECURITY_HEADERS = [
@@ -49,6 +52,11 @@ def _hostname(netloc: str) -> Optional[str]:
     return parts.hostname
 
 
+def _own_hostnames() -> set[str]:
+    short = socket.gethostname().lower().split(".")[0]
+    return {short, f"{short}.local"} if short else set()
+
+
 def _extra_trusted_hosts() -> set[str]:
     raw = os.environ.get("FOTOXI_TRUSTED_HOSTS", "")
     return {h.strip().lower() for h in raw.split(",") if h.strip()}
@@ -64,9 +72,9 @@ def host_is_trusted(host_header: str) -> bool:
         return True
     except ValueError:
         pass
-    if "." not in name or name.endswith(_TRUSTED_SUFFIXES):
+    if name == "localhost" or name.endswith(_TRUSTED_SUFFIXES):
         return True
-    return name in _extra_trusted_hosts()
+    return name in _own_hostnames() or name in _extra_trusted_hosts()
 
 
 def origin_is_allowed(origin: Optional[str], host_header: str, fetch_site: Optional[str]) -> bool:
