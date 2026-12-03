@@ -27,7 +27,7 @@ def _hostname(monkeypatch):
 @pytest.mark.parametrize("host", [
     "localhost:8001", "127.0.0.1:8001", "[::1]:8001", "100.124.1.2:8001",
     "192.168.1.10", "mymac:8001", "mymac.local:8001",
-    "tmbp.tail1234.ts.net", "foo.localhost:5173",
+    "myhost.tail1234.ts.net", "foo.localhost:5173",
 ])
 def test_trusted_hosts(host):
     assert host_is_trusted(host)
@@ -43,9 +43,9 @@ def test_untrusted_hosts(host):
 
 
 def test_magicdns_short_name_via_env(monkeypatch):
-    assert not host_is_trusted("tmbp:8001")
-    monkeypatch.setenv("FOTOXI_TRUSTED_HOSTS", "tmbp")
-    assert host_is_trusted("tmbp:8001")
+    assert not host_is_trusted("myhost:8001")
+    monkeypatch.setenv("FOTOXI_TRUSTED_HOSTS", "myhost")
+    assert host_is_trusted("myhost:8001")
 
 
 def test_extra_trusted_host_from_env(monkeypatch):
@@ -57,14 +57,14 @@ def test_extra_trusted_host_from_env(monkeypatch):
 def test_origin_rules(monkeypatch):
     assert origin_is_allowed(None, "localhost:8001", None)               # curl / CLI
     assert not origin_is_allowed(None, "localhost:8001", "cross-site")
-    assert origin_is_allowed("http://tmbp:8001", "tmbp:8001", None)      # same origin
+    assert origin_is_allowed("http://myhost:8001", "myhost:8001", None)      # same origin
     assert origin_is_allowed("http://localhost:5173", "localhost:8001", None)  # vite dev
     assert not origin_is_allowed("https://evil.example", "localhost:8001", None)
     assert not origin_is_allowed("null", "localhost:8001", None)
     # Proxy that rewrites Host: allowed only once the public name is trusted
-    assert not origin_is_allowed("https://tmbp.tail1.ts.net", "127.0.0.1:8001", None)
-    monkeypatch.setenv("FOTOXI_TRUSTED_HOSTS", "tmbp.tail1.ts.net")
-    assert origin_is_allowed("https://tmbp.tail1.ts.net", "127.0.0.1:8001", None)
+    assert not origin_is_allowed("https://myhost.tail1.ts.net", "127.0.0.1:8001", None)
+    monkeypatch.setenv("FOTOXI_TRUSTED_HOSTS", "myhost.tail1.ts.net")
+    assert origin_is_allowed("https://myhost.tail1.ts.net", "127.0.0.1:8001", None)
 
 
 # ---------------------------------------------------------------------------
