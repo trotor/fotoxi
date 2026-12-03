@@ -693,3 +693,51 @@ async def test_group_duplicates_honours_stop_request(tmp_path):
     stopped.request_stop()
     await stopped.group_duplicates()
     assert await _group_count(stopped_factory) == 0
+
+
+@pytest.mark.asyncio
+async def test_metadata_phase_marks_unreadable_file_as_error(tmp_path):
+    """A file that cannot be read (e.g. a cloud-only file refused with EDEADLK)
+    becomes an error, not "indexed" with no date, size or hash."""
+    images_dir = tmp_path / "photos"
+    images_dir.mkdir()
+    _make_jpeg(images_dir / "ok.jpg")
+    _make_jpeg(images_dir / "cloud.jpg")
+
+    config = Config(source_dirs=[str(images_dir)], thumbs_dir=str(tmp_path / "thumbs"), thread_pool_size=2)
+    session_factory = await _make_session_factory(tmp_path)
+    orchestrator = IndexerOrchestrator(config, session_factory)
+    await orchestrator.scan()
+
+    import builtins
+    import errno
+    real_open = builtins.open
+
+    def fake_open(file, *args, **kwargs):
+        if str(file).endswith("cloud.jpg"):
+            raise OSError(errno.EDEADLK, "Resource deadlock avoided")
+        return real_open(file, *args, **kwargs)
+
+    builtins.open = fake_open
+    try:
+        await orchestrator.process_metadata()
+    finally:
+        builtins.open = real_open
+
+    async with session_factory() as session:
+        rows = {i.file_name: i for i in (await session.execute(select(Image))).scalars().all()}
+    assert rows["ok.jpg"].status == "indexed"
+    assert rows["cloud.jpg"].status == "error"
+    assert "deadlock" in (rows["cloud.jpg"].error_message or "").lower()
+
+
+def test_enable_cloud_downloads_sets_policy():
+    import sys
+    from backend.indexer.eviction import enable_cloud_downloads
+    if sys.platform != "darwin":
+        assert enable_cloud_downloads() is False
+        return
+    import ctypes
+    libc = ctypes.CDLL(None)
+    assert enable_cloud_downloads() is True
+    assert libc.getiopolicy_np(3, 0) == 2

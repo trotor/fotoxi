@@ -2,6 +2,14 @@
 
 All notable changes to Fotoxi are documented here.
 
+## [0.6.1] - 2026-12-03
+
+### Fixed
+- **New photos from OneDrive got no date, size or thumbnail, so they never showed up at the top of Search** — a process started by launchd has macOS's "materialize dataless files" I/O policy turned off, so every read of a cloud-only (dataless) File Provider file failed with `EDEADLK`. The metadata extractors swallowed that error and the image was still marked `indexed`, with an empty date that sorts last. The server now turns the policy on at startup (`setiopolicy_np`), so reading a cloud-only photo downloads it, as it does from a terminal. Verified under launchd: OFF → `EDEADLK`, ON → the file downloads and reads. (`eviction.py`, `main.py`)
+- **An unreadable file is now an error, not an empty `indexed` row** — the metadata phase reads the first byte before extracting, so a failed read lands in the Indexing page's error list with its reason and can be retried. (`orchestrator.py`)
+- The full-size view now downloads a cloud-only photo instead of refusing it; `409 cloud_only` remains only for a read the File Provider still refuses. (`routes.py`)
+- Production data: 473 rows that 0.6.0 and earlier had marked `indexed` without any metadata were put back to `pending` so the next indexing run processes them (rows with a keep/reject decision were not touched).
+
 ## [0.6.0] - 2026-12-03
 
 UI/UX proposals from the 0.5.0 review, implemented.

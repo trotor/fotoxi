@@ -68,3 +68,38 @@ async def evict_file(path: Path) -> bool:
     except Exception as exc:
         logger.warning("Failed to evict %s: %s", path, exc)
         return False
+
+
+# macOS I/O policy that decides whether reading a dataless File Provider file
+# (OneDrive, Google Drive, iCloud "online only") downloads it. A process started
+# by launchd gets OFF, so every read fails with EDEADLK ("Resource deadlock
+# avoided"); an interactive shell gets ON. See setiopolicy_np(3).
+_IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES = 3
+_IOPOL_SCOPE_PROCESS = 0
+_IOPOL_MATERIALIZE_DATALESS_FILES_ON = 2
+
+
+def enable_cloud_downloads() -> bool:
+    """Let this process download cloud-only files on read. Returns True if set.
+
+    Without it, fotoxi running as a launchd service cannot read photos that
+    OneDrive or another File Provider has moved to the cloud.
+    """
+    import sys
+    if sys.platform != "darwin":
+        return False
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        rc = libc.setiopolicy_np(
+            _IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
+            _IOPOL_SCOPE_PROCESS,
+            _IOPOL_MATERIALIZE_DATALESS_FILES_ON,
+        )
+    except (OSError, AttributeError) as exc:
+        logger.warning("enable_cloud_downloads: setiopolicy_np unavailable: %s", exc)
+        return False
+    if rc != 0:
+        logger.warning("enable_cloud_downloads: setiopolicy_np failed (errno %d)", ctypes.get_errno())
+        return False
+    return True

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
 import json
 import os
 from pathlib import Path
@@ -205,23 +206,19 @@ async def get_image_thumb(request: Request, image_id: int) -> FileResponse:
     return FileResponse(str(thumb_path), media_type="image/jpeg")
 
 
-# macOS: the file's data lives only in the cloud (File Provider "dataless" file).
-_SF_DATALESS = 0x40000000
-
-
 def _unreadable_reason(path: Path) -> Optional[str]:
     """Return why ``path`` cannot be served right now, or None if it can.
 
-    A dataless cloud file would have to be downloaded first, and the File
-    Provider refuses that for a background service (EDEADLK), so it is
-    reported as ``"cloud_only"`` without trying.
+    Reading the first byte also downloads a cloud-only file (the server enables
+    that at startup). If the File Provider still refuses (EDEADLK), the file is
+    reported as ``"cloud_only"``.
     """
     try:
-        if getattr(os.stat(path), "st_flags", 0) & _SF_DATALESS:
-            return "cloud_only"
         with open(path, "rb") as f:
             f.read(1)
     except OSError as exc:
+        if exc.errno == errno.EDEADLK:
+            return "cloud_only"
         return exc.strerror or str(exc)
     return None
 

@@ -275,17 +275,16 @@ async def test_full_image_reports_unreadable_file(app, client, tmp_path, monkeyp
     assert resp.status_code == 503
 
 
-def test_unreadable_reason_detects_dataless_flag(tmp_path, monkeypatch):
+def test_unreadable_reason_maps_edeadlk_to_cloud_only(tmp_path, monkeypatch):
+    import builtins
+    import errno as _errno
     from backend.api import routes
 
     f = tmp_path / "a.jpg"
     f.write_bytes(b"x")
     assert routes._unreadable_reason(f) is None
 
-    real_stat = routes.os.stat
-
-    class _St:
-        def __init__(self, st):
-            self.st_flags = routes._SF_DATALESS
-    monkeypatch.setattr(routes.os, "stat", lambda p: _St(real_stat(p)))
+    def deadlock(*a, **k):
+        raise OSError(_errno.EDEADLK, "Resource deadlock avoided")
+    monkeypatch.setattr(builtins, "open", deadlock)
     assert routes._unreadable_reason(f) == "cloud_only"

@@ -236,6 +236,11 @@ class IndexerOrchestrator:
         Returns dict with exif_data, hash_data, and success flag."""
         result = {"exif_data": None, "hash_data": None, "error": None}
         try:
+            # The extractors below swallow read errors and return nothing, which
+            # used to mark an unreadable file "indexed" with no date, size or
+            # hash. Read the first bytes here so such a file becomes an error.
+            with open(file_path, "rb") as f:
+                f.read(1)
             # These all run in the same thread - no context switching overhead
             result["exif_data"] = extract_exif(file_path)
             result["hash_data"] = compute_hashes(file_path)

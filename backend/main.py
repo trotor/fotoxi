@@ -25,6 +25,10 @@ async def create_app(config: Optional[Config] = None) -> FastAPI:
     -------
     Configured FastAPI application instance.
     """
+    # Before anything reads photos: allow downloading cloud-only files (#73).
+    from backend.indexer.eviction import enable_cloud_downloads
+    enable_cloud_downloads()
+
     if config is None:
         config = Config()
 
