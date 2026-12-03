@@ -7,6 +7,7 @@ import type { GeocodeSuggestion } from '../api'
 import FilterBar from '../components/FilterBar'
 import { useI18n } from '../i18n/useTranslation'
 import { useToast } from '../components/Toast'
+import { formatAperture, formatExposure, formatFocalLength, useFormatCount } from '../format'
 
 const PAGE_SIZE = 40
 
@@ -32,7 +33,30 @@ function DetailModal({ image, onClose, onStatusChange, onRefreshDone, onCustomTa
   const [fullLoaded, setFullLoaded] = useState(false)
 
   // Reset fullLoaded when image changes
-  useEffect(() => { setFullLoaded(false) }, [image.id])
+  const [fullFailed, setFullFailed] = useState(false)
+  useEffect(() => { setFullLoaded(false); setFullFailed(false) }, [image.id])
+
+  // Dialog semantics: move focus into the lightbox when it opens (#42).
+  const closeRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => { closeRef.current?.focus({ preventScroll: true }) }, [])
+
+  // Swipe left/right on the photo for next/previous (touch devices).
+  const touchStart = useRef<{ x: number; y: number } | null>(null)
+  const onTouchStart = (e: React.TouchEvent) => {
+    const p = e.touches[0]
+    touchStart.current = { x: p.clientX, y: p.clientY }
+  }
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const start = touchStart.current
+    touchStart.current = null
+    if (!start) return
+    const p = e.changedTouches[0]
+    const dx = p.clientX - start.x
+    const dy = p.clientY - start.y
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    if (dx < 0) onNext?.()
+    else onPrev?.()
+  }
 
   // Poll refresh status
   useEffect(() => {
@@ -103,17 +127,21 @@ function DetailModal({ image, onClose, onStatusChange, onRefreshDone, onCustomTa
     if (time && time !== '00:00') exifParts.push(time)
   }
   // Camera handled separately as clickable
-  if (image.exif_aperture != null) exifParts.push(`f/${image.exif_aperture}`)
+  const aperture = formatAperture(image.exif_aperture)
+  if (aperture) exifParts.push(aperture)
   if (image.exif_iso != null) exifParts.push(`ISO ${image.exif_iso}`)
-  if (image.exif_exposure) exifParts.push(`${image.exif_exposure}s`)
-  if (image.exif_focal_length != null) exifParts.push(`${image.exif_focal_length}mm`)
+  const exposure = formatExposure(image.exif_exposure)
+  if (exposure) exifParts.push(exposure)
+  const focal = formatFocalLength(image.exif_focal_length)
+  if (focal) exifParts.push(focal)
   const hasGps = image.exif_gps_lat != null && image.exif_gps_lon != null
   if (hasGps && image.location_name) exifParts.push(`📍 ${image.location_name}`)
   else if (hasGps) exifParts.push('📍')
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center" onClick={onClose}>
-      <div className="flex items-center gap-2 max-w-[95vw] max-h-[95vh]" onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center" onClick={onClose}
+      role="dialog" aria-modal="true" aria-label={image.file_name}>
+      <div className="flex items-center gap-2 w-full h-full sm:w-auto sm:h-auto sm:max-w-[95vw] sm:max-h-[95vh]" onClick={e => e.stopPropagation()}>
         {/* Previous image thumbnail */}
         {prevImage && onPrev ? (
           <button onClick={onPrev}
@@ -125,48 +153,69 @@ function DetailModal({ image, onClose, onStatusChange, onRefreshDone, onCustomTa
         )}
 
         {/* Main content */}
-        <div className="bg-gray-900 rounded-lg max-w-4xl w-full max-h-[95vh] flex flex-col">
+        {/* Phone: full screen, the photo takes the space the info does not need */}
+        <div className="bg-gray-900 sm:rounded-lg max-w-4xl w-full h-full sm:h-auto sm:max-h-[95vh] flex flex-col pt-[env(safe-area-inset-top)] sm:pt-0">
           {/* Image or Video */}
-          <div className="relative flex-shrink-0 bg-black rounded-t-lg">
+          <div className="relative flex-1 min-h-0 sm:flex-none flex items-center justify-center bg-black sm:rounded-t-lg"
+            onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
             {isVideo ? (
               <video
                 src={fullUrl(image.id)}
                 poster={thumbUrl(image.id)}
                 controls
-                className="w-full max-h-[60vh] object-contain"
+                className="w-full max-h-full sm:max-h-[60vh] object-contain"
               />
             ) : (
-              <div className="relative">
+              <div className="relative w-full h-full sm:h-auto flex items-center">
                 {/* Thumbnail shown immediately, hidden when full loads */}
                 <img
                   src={thumbUrl(image.id)}
                   alt={image.file_name}
-                  className={`w-full max-h-[60vh] object-contain ${fullLoaded ? 'hidden' : ''}`}
+                  className={`w-full max-h-full sm:max-h-[60vh] object-contain ${fullLoaded ? 'hidden' : ''}`}
                 />
                 {/* Full image loads in background, shown when ready */}
                 <img
                   src={`${fullUrl(image.id)}?r=${image.rotation || 0}`}
                   alt={image.file_name}
-                  className={`w-full max-h-[60vh] object-contain ${fullLoaded ? '' : 'hidden'}`}
+                  className={`w-full max-h-full sm:max-h-[60vh] object-contain ${fullLoaded ? '' : 'hidden'}`}
                   onLoad={() => setFullLoaded(true)}
+                  onError={() => setFullFailed(true)}
                 />
+                {fullFailed && (
+                  <p className="absolute bottom-2 left-2 right-2 text-center text-xs text-amber-200 bg-black/70 rounded px-2 py-1">
+                    {t('search.full_unavailable')}
+                  </p>
+                )}
               </div>
             )}
             {!isVideo && (
               <button onClick={() => onRotate(image.id)}
-                className="absolute top-2 left-2 bg-black/60 text-white rounded-full w-8 h-8 flex items-center justify-center hover:bg-black/80 text-lg"
-                title={t('search.rotate')}>
+                className="absolute top-2 left-2 bg-black/60 text-white rounded-full w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-black/80 text-lg"
+                title={t('search.rotate')} aria-label={t('search.rotate')}>
                 ↻
               </button>
             )}
-            <button onClick={onClose}
-              className="absolute top-2 right-2 bg-black/60 text-white rounded-full w-8 h-8 flex items-center justify-center hover:bg-black/80">
+            <button onClick={onClose} ref={closeRef} aria-label={t('common.close')}
+              className="absolute top-2 right-2 bg-black/60 text-white rounded-full w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-black/80">
               ✕
             </button>
+            {/* Previous/next on screens without the side thumbnails */}
+            {onPrev && prevImage && (
+              <button onClick={onPrev} aria-label={t('dup.prev')}
+                className="lg:hidden absolute left-1 top-1/2 -translate-y-1/2 bg-black/50 text-white rounded-full w-10 h-10 flex items-center justify-center text-2xl hover:bg-black/70">
+                ‹
+              </button>
+            )}
+            {onNext && nextImage && (
+              <button onClick={onNext} aria-label={t('search.next')}
+                className="lg:hidden absolute right-1 top-1/2 -translate-y-1/2 bg-black/50 text-white rounded-full w-10 h-10 flex items-center justify-center text-2xl hover:bg-black/70">
+                ›
+              </button>
+            )}
           </div>
 
         {/* Info bar - compact */}
-        <div className="p-3 space-y-2 overflow-y-auto">
+        <div className="p-3 space-y-2 overflow-y-auto flex-shrink-0 max-h-[45%] sm:max-h-none pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
           {/* Title + size */}
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-medium text-white truncate">{image.file_name}</h3>
@@ -202,7 +251,7 @@ function DetailModal({ image, onClose, onStatusChange, onRefreshDone, onCustomTa
                   onClick={() => { onLocationNear(image.exif_gps_lat!, image.exif_gps_lon!); onClose() }}
                   className="text-xs text-green-400 hover:text-green-300 flex-shrink-0"
                 >
-                  [📍 nearby]
+                  [📍 {t('search.nearby_place')}]
                 </button>
               )}
               <button
@@ -227,7 +276,7 @@ function DetailModal({ image, onClose, onStatusChange, onRefreshDone, onCustomTa
 
           {/* AI description + tags */}
           {image.ai_description && (
-            <p className="text-xs text-gray-300">{image.ai_description}</p>
+            <p className="text-xs text-gray-300 line-clamp-3 sm:line-clamp-none" onClick={e => e.currentTarget.classList.toggle('line-clamp-3')}>{image.ai_description}</p>
           )}
           {image.ai_tags && image.ai_tags.length > 0 && (
             <div className="flex flex-wrap gap-1">
@@ -280,12 +329,12 @@ function DetailModal({ image, onClose, onStatusChange, onRefreshDone, onCustomTa
               ) : (
                 <>
                   <button onClick={() => { onStatusChange(image.id, 'kept'); onNext?.() }}
-                    className="bg-green-800 hover:bg-green-700 text-green-100 text-xs px-3 py-1 rounded"
+                    className="bg-green-800 hover:bg-green-700 text-green-100 text-xs px-3 py-2 sm:py-1 rounded"
                     title="Enter">
                     {t('search.keep_next')}
                   </button>
                   <button onClick={() => { onStatusChange(image.id, 'rejected'); onNext?.() }}
-                    className="bg-red-800 hover:bg-red-700 text-red-100 text-xs px-3 py-1 rounded"
+                    className="bg-red-800 hover:bg-red-700 text-red-100 text-xs px-3 py-2 sm:py-1 rounded"
                     title="Backspace">
                     {t('search.reject_next')}
                   </button>
@@ -294,7 +343,7 @@ function DetailModal({ image, onClose, onStatusChange, onRefreshDone, onCustomTa
             </div>
           </div>
           {/* Keyboard shortcuts hint */}
-          <p className="text-xs text-gray-500 text-center pt-1">
+          <p className="hidden [@media(hover:hover)_and_(pointer:fine)]:block text-xs text-gray-500 text-center pt-1">
             {t('search.keyboard_hints')}
           </p>
         </div>
@@ -436,6 +485,7 @@ function ImageCard({ image, onClick, onStatusChange, onCustomTag, customTagLabel
 
 export default function Search() {
   const { t } = useI18n()
+  const fmt = useFormatCount()
   const { toast, confirm } = useToast()
   const [searchParams] = useSearchParams()
 
@@ -596,13 +646,16 @@ export default function Search() {
     return () => window.removeEventListener('scroll', handleScroll)
   }, [])
 
+  // One search action (#33): the button/Enter runs the text query and also
+  // applies a camera name typed without pressing Enter. Other filters apply live.
   const handleSearch = useCallback(() => {
     setSubmittedQuery(query)
-  }, [query])
+    setActiveFilters(f => (f.camera === camera ? f : { ...f, camera }))
+  }, [query, camera])
 
-  const handleFilter = useCallback(() => {
-    setActiveFilters({ dateFrom, dateTo, camera, minQuality, status: '', exclude: Array.from(excludeStatuses).join(','), folder: folderFilter, media: mediaType, timeNear })
-  }, [dateFrom, dateTo, camera, minQuality, excludeStatuses, folderFilter, mediaType, timeNear])
+  const applyCamera = useCallback(() => {
+    setActiveFilters(f => (f.camera === camera ? f : { ...f, camera }))
+  }, [camera])
 
   const handleTimeNear = useCallback((date: string) => {
     setTimeNear(date)
@@ -670,6 +723,14 @@ export default function Search() {
     excludeStatuses.size !== defaultExclude.size ||
     [...excludeStatuses].some(s => !defaultExclude.has(s))
   )
+
+  // Filters set beyond the defaults, for the mobile "Filters (n)" toggle.
+  const activeFilterCount = [
+    dateFrom || dateTo, camera, minQuality, mediaType !== 'all', folderFilter, timeNear,
+    locationNear, hasAiFilter, showTagged,
+    excludeStatuses.size !== defaultExclude.size || [...excludeStatuses].some(s => !defaultExclude.has(s)),
+  ].filter(Boolean).length
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const clearAllFilters = useCallback(() => {
     setQuery(''); setSubmittedQuery('')
@@ -787,22 +848,41 @@ export default function Search() {
 
   return (
     <div>
-      <div className="flex gap-3 mb-2">
+      <div className="flex gap-2 sm:gap-3 mb-2">
         <input
           type="text"
           value={query}
           onChange={e => setQuery(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && handleSearch()}
           placeholder={t('search.placeholder')}
-          className="flex-1 bg-gray-800 border border-gray-600 rounded px-4 py-2 text-gray-100 placeholder-gray-500 focus:outline-none focus:border-blue-500"
+          className="flex-1 min-w-0 bg-gray-800 border border-gray-600 rounded px-3 sm:px-4 py-2 text-gray-100 placeholder-gray-500 focus:outline-none focus:border-blue-500"
         />
         <button
           onClick={handleSearch}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded transition-colors"
+          className="bg-blue-600 hover:bg-blue-700 text-white px-4 sm:px-6 py-2 rounded transition-colors"
         >
           {t('search.button')}
         </button>
       </div>
+
+      {/* Phone: filters fold behind one toggle so photos start near the top */}
+      <div className="flex items-center gap-2 mb-2 md:hidden">
+        <button
+          onClick={() => setFiltersOpen(o => !o)}
+          aria-expanded={filtersOpen}
+          className={`text-sm px-3 py-1.5 rounded border transition-colors ${
+            activeFilterCount > 0 ? 'bg-blue-900/50 border-blue-700 text-blue-200' : 'bg-gray-800 border-gray-700 text-gray-300'
+          }`}
+        >
+          {t('search.filters')}{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} {filtersOpen ? '▲' : '▼'}
+        </button>
+        {hasActiveFilters && (
+          <button onClick={clearAllFilters} className="text-xs px-2 py-1.5 text-red-300">✕ {t('search.clear')}</button>
+        )}
+        <span className="ml-auto text-sm text-gray-400">{fmt(total)} {t('search.images')}</span>
+      </div>
+
+      <div className={filtersOpen ? '' : 'hidden md:block'}>
 
       {/* Place search */}
       <div className="relative mb-2">
@@ -848,11 +928,11 @@ export default function Search() {
         camera={camera}
         minQuality={minQuality}
         total={total}
-        onDateFrom={setDateFrom}
-        onDateTo={setDateTo}
+        onDateFrom={v => { setDateFrom(v); setActiveFilters(f => ({ ...f, dateFrom: v })) }}
+        onDateTo={v => { setDateTo(v); setActiveFilters(f => ({ ...f, dateTo: v })) }}
         onCamera={setCamera}
-        onMinQuality={setMinQuality}
-        onFilter={handleFilter}
+        onCameraCommit={applyCamera}
+        onMinQuality={v => { setMinQuality(v); setActiveFilters(f => ({ ...f, minQuality: v })) }}
       />
 
       {/* Media type + Sort options */}
@@ -973,6 +1053,8 @@ export default function Search() {
             </button>
           </>
         )}
+      </div>
+
       </div>
 
       {/* Time proximity filter with adjustable range */}
@@ -1179,7 +1261,7 @@ export default function Search() {
 
           {/* Loaded count */}
           <div className="text-center text-xs text-gray-500 mt-4">
-            {allImages.length} / {total} kuvaa
+            {fmt(allImages.length)} / {fmt(total)} {t('search.images')}
           </div>
 
           {/* Infinite scroll trigger */}

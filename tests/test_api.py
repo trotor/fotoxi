@@ -244,3 +244,48 @@ async def test_errors_summary_and_retry_endpoints(app, client):
     # after retry, no errors remain
     resp2 = await client.get("/api/errors/summary")
     assert resp2.json()["total_errors"] == 0
+
+
+async def test_settings_source_dirs_are_deduplicated(client):
+    resp = await client.put("/api/settings", json={"source_dirs": ["/a", "/b", "/a"]})
+    assert resp.status_code == 200
+    assert resp.json()["source_dirs"] == ["/a", "/b"]
+
+
+async def test_full_image_reports_unreadable_file(app, client, tmp_path, monkeypatch):
+    """A file that cannot be read gives an error status, not an empty 200 (#73)."""
+    from backend.api import routes
+    from backend.db.models import Image
+
+    f = tmp_path / "a.jpg"
+    f.write_bytes(b"\xff\xd8\xff")
+    async with app.state.session_factory() as session:
+        img = Image(file_path=str(f), file_name="a.jpg", file_size=3, file_mtime=0.0, status="indexed")
+        session.add(img)
+        await session.commit()
+        image_id = img.id
+
+    monkeypatch.setattr(routes, "_unreadable_reason", lambda p: "cloud_only")
+    resp = await client.get(f"/api/images/{image_id}/full")
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "cloud_only"
+
+    monkeypatch.setattr(routes, "_unreadable_reason", lambda p: "Resource deadlock avoided")
+    resp = await client.get(f"/api/images/{image_id}/full")
+    assert resp.status_code == 503
+
+
+def test_unreadable_reason_detects_dataless_flag(tmp_path, monkeypatch):
+    from backend.api import routes
+
+    f = tmp_path / "a.jpg"
+    f.write_bytes(b"x")
+    assert routes._unreadable_reason(f) is None
+
+    real_stat = routes.os.stat
+
+    class _St:
+        def __init__(self, st):
+            self.st_flags = routes._SF_DATALESS
+    monkeypatch.setattr(routes.os, "stat", lambda p: _St(real_stat(p)))
+    assert routes._unreadable_reason(f) == "cloud_only"

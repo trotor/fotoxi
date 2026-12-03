@@ -219,5 +219,21 @@
   "help.shortcut_close": "Close viewer",
   "help.version": "Version",
   "help.update_available": "New version available:",
-  "help.refresh_metadata": "Refresh metadata from file"
+  "help.refresh_metadata": "Refresh metadata from file",
+  "dup.keep_best_reject": "Keep best, reject {n}",
+  "dup.reject_copies": "Reject the {n} identical copies, keep every frame",
+  "dup.confirm_selection": "Confirm: keep {keep}, reject {reject}",
+  "dup.more_actions": "More",
+  "dup.tap_hint": "Tap a photo to mark it for rejection.",
+  "dup.clear_selection": "Clear selection",
+  "dup.copy_badge": "Copy",
+  "dup.reason_largest": "largest",
+  "dup.reason_resolution": "best resolution",
+  "dup.reason_original": "original location",
+  "dup.reason_recommended": "recommended",
+  "search.filters": "Filters",
+  "common.close": "Close",
+  "search.next": "Next",
+  "search.nearby_place": "nearby",
+  "search.full_unavailable": "The full-size photo could not be loaded (the file may be in the cloud only). Showing the thumbnail."
 }

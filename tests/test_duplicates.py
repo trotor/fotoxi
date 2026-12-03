@@ -184,3 +184,40 @@ def test_burst_different_cameras_not_grouped():
 def test_empty_input():
     """Empty image list returns empty groups."""
     assert find_duplicate_groups([]) == []
+
+
+def test_identical_copies_are_not_a_burst():
+    """Copies of one file share camera and EXIF time, but they are not burst frames (#67).
+
+    Three copies matter: exact pairs are only recorded against the first copy, so
+    the (2, 3) pair must not be marked burst either.
+    """
+    t = datetime(2024, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+    images = [
+        {"id": i, "phash": BASE_PHASH, "file_hash": "abc", "exif_date": t,
+         "exif_camera_model": "iPhone"}
+        for i in (1, 2, 3)
+    ]
+
+    groups = find_duplicate_groups(images, phash_threshold=10, burst_window=5.0)
+
+    assert len(groups) == 1
+    assert groups[0]["image_ids"] == [1, 2, 3]
+    assert groups[0]["match_type"] == "exact+phash"
+
+
+def test_copy_of_a_burst_frame_keeps_burst_type():
+    """A real second frame still makes the group a burst, even with a copy in it."""
+    t0 = datetime(2024, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
+    t1 = datetime(2024, 5, 1, 12, 0, 2, tzinfo=timezone.utc)
+    far = "f" * 16
+    images = [
+        {"id": 1, "phash": BASE_PHASH, "file_hash": "a", "exif_date": t0, "exif_camera_model": "X"},
+        {"id": 2, "phash": BASE_PHASH, "file_hash": "a", "exif_date": t0, "exif_camera_model": "X"},
+        {"id": 3, "phash": far, "file_hash": "b", "exif_date": t1, "exif_camera_model": "X"},
+    ]
+
+    groups = find_duplicate_groups(images, phash_threshold=10, burst_window=5.0)
+
+    assert len(groups) == 1
+    assert groups[0]["match_type"] == "exact+phash+burst"

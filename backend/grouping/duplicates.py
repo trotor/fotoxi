@@ -137,9 +137,13 @@ def find_duplicate_groups(
                 delta = abs((a["exif_date"] - b["exif_date"]).total_seconds())
                 if delta > burst_window:
                     break  # sorted, so all further j will be even larger
+                j += 1
+                # Copies of one file share camera and timestamp, but a copy is
+                # not a second frame. Exact matching already joined them (#67).
+                if a.get("file_hash") and a.get("file_hash") == b.get("file_hash"):
+                    continue
                 uf.union(a["id"], b["id"])
                 burst_pairs.add(frozenset({a["id"], b["id"]}))
-                j += 1
 
     # 3. Collect groups with 2+ members
     groups: dict[int, list[int]] = defaultdict(list)

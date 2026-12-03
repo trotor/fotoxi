@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/useTranslation'
+import { useFormatCount } from '../format'
 import type { IndexerStatus } from '../api'
 import {
   getIndexerStatus,
@@ -33,6 +34,7 @@ const PHASE_KEYS: Record<string, string> = {
 
 function ErrorsPanel() {
   const { t } = useI18n()
+  const fmt = useFormatCount()
   const [summary, setSummary] = useState<ErrorsSummary | null>(null)
   const [busy, setBusy] = useState(false)
   const [resetCount, setResetCount] = useState<number | null>(null)
@@ -59,7 +61,7 @@ function ErrorsPanel() {
 
   return (
     <div className="bg-gray-900 rounded-lg p-5 space-y-3">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-medium text-gray-100">{t('idx.errors_title')}</h2>
         {summary.total_errors > 0 && (
           <button
@@ -67,7 +69,7 @@ function ErrorsPanel() {
             disabled={busy}
             className="text-xs px-3 py-1.5 rounded bg-blue-800 hover:bg-blue-700 disabled:opacity-40 text-white font-medium"
           >
-            {busy ? t('idx.errors_retrying') : `${t('idx.errors_retry_all')} (${summary.total_errors})`}
+            {busy ? t('idx.errors_retrying') : `${t('idx.errors_retry_all')} (${fmt(summary.total_errors)})`}
           </button>
         )}
       </div>
@@ -97,7 +99,7 @@ function ErrorsPanel() {
 
       {summary.total_missing > 0 && (
         <div className="pt-2 border-t border-gray-800 text-xs text-gray-400">
-          <span className="text-yellow-400 font-medium">{summary.total_missing}</span>{' '}
+          <span className="text-yellow-400 font-medium">{fmt(summary.total_missing)}</span>{' '}
           {t('idx.errors_missing_label')} — {t('idx.errors_missing_hint')}
         </div>
       )}
@@ -213,6 +215,7 @@ export default function Indexing() {
 
   const pct = status.total > 0 ? Math.round((status.processed / status.total) * 100) : 0
   const { t } = useI18n()
+  const fmt = useFormatCount()
   const phaseLabel = PHASE_KEYS[status.phase] ? t(PHASE_KEYS[status.phase]) : status.phase
 
   return (
@@ -251,7 +254,7 @@ export default function Indexing() {
           {status.phase === 'scanning' ? (
             <>
               <div className="flex justify-between text-xs text-gray-400">
-                <span>{t('idx.phase.scanning')} · {status.processed} {t('stats.files')}...</span>
+                <span>{t('idx.phase.scanning')} · {fmt(status.processed)} {t('stats.files')}...</span>
                 <span className="animate-pulse">{t('idx.scanning_anim')}</span>
               </div>
               <div className="w-full bg-gray-700 rounded h-2 overflow-hidden">
@@ -261,7 +264,7 @@ export default function Indexing() {
           ) : status.phase === 'ai_analysis' ? null : (
             <>
               <div className="flex justify-between text-xs text-gray-400">
-                <span>{phaseLabel} · {status.processed} / {status.total}</span>
+                <span>{phaseLabel} · {fmt(status.processed)} / {fmt(status.total)}</span>
                 <span>{pct}%</span>
               </div>
               <ProgressBar value={status.processed} max={status.total} />
@@ -293,7 +296,7 @@ export default function Indexing() {
         {status.running && (status.ai_total ?? 0) > 0 && (
           <div className="bg-gray-900/50 rounded p-3 space-y-1 border border-purple-900/30">
             <div className="flex justify-between text-xs text-gray-400">
-              <span>{t('idx.phase.ai_analysis')}: {status.ai_processed}/{status.ai_total}</span>
+              <span>{t('idx.phase.ai_analysis')}: {fmt(status.ai_processed ?? 0)}/{fmt(status.ai_total ?? 0)}</span>
               <span>{status.ai_total! > 0 ? Math.round((status.ai_processed ?? 0) / status.ai_total! * 100) : 0}%</span>
             </div>
             <ProgressBar value={status.ai_processed ?? 0} max={status.ai_total ?? 0} />
@@ -322,46 +325,47 @@ export default function Indexing() {
         {/* Database summary - always visible */}
         {status.db_summary && (() => {
           const db = status.db_summary!
+          // Same definition as the Stats page: everything not rejected, missing or failed.
           const active = db.total - db.missing - db.rejected - db.error
-          const photos = active - db.videos
+          const activeVideos = db.videos_indexed + db.videos_pending
+          const photos = active - activeVideos
           return (
             <div className="space-y-3">
               {/* Main stats */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
                 <div className="bg-gray-800 rounded-lg p-3 text-center">
-                  <p className="text-2xl font-bold text-gray-100">{db.total}</p>
+                  <p className="text-2xl font-bold text-gray-100">{fmt(db.total)}</p>
                   <p className="text-xs text-gray-400 mt-0.5">{t('stats.files')}</p>
                 </div>
                 <div className="bg-green-900/30 rounded-lg p-3 text-center">
-                  <p className="text-2xl font-bold text-green-300">{photos}</p>
-                  <p className="text-xs text-green-400 mt-0.5">{t('idx.photos')}</p>
-                  <p className="text-xs text-gray-600">{t('idx.active')}</p>
-                </div>
-                <div className="bg-blue-900/30 rounded-lg p-3 text-center">
-                  <p className="text-2xl font-bold text-blue-300">{db.videos}</p>
-                  <p className="text-xs text-blue-400 mt-0.5">{t('idx.videos')}</p>
+                  <p className="text-2xl font-bold text-green-300">{fmt(active)}</p>
+                  <p className="text-xs text-green-400 mt-0.5">{t('stats.active')}</p>
+                  <p className="text-xs text-gray-500">{fmt(photos)} {t('idx.photos').toLowerCase()} · {fmt(activeVideos)} {t('idx.videos').toLowerCase()}</p>
                 </div>
                 <div className="bg-yellow-900/20 rounded-lg p-3 text-center">
-                  <p className="text-2xl font-bold text-yellow-300">{db.pending}</p>
+                  <p className="text-2xl font-bold text-yellow-300">{fmt(db.pending)}</p>
                   <p className="text-xs text-yellow-400 mt-0.5">{t('idx.waiting')}</p>
                   <p className="text-xs text-gray-600">{t('search.pending')}</p>
                 </div>
                 <div className="bg-red-900/20 rounded-lg p-3 text-center">
-                  <p className="text-2xl font-bold text-red-300">{db.rejected}</p>
+                  <p className="text-2xl font-bold text-red-300">{fmt(db.rejected)}</p>
                   <p className="text-xs text-red-400 mt-0.5">{t('status.rejected')}</p>
+                </div>
+                <div className="bg-gray-800 rounded-lg p-3 text-center">
+                  <p className="text-2xl font-bold text-gray-300">{fmt(db.error)}</p>
+                  <p className="text-xs text-gray-400 mt-0.5">{t('common.errors')}</p>
                 </div>
               </div>
               {/* Secondary stats */}
               <div className="flex flex-wrap gap-4 text-xs text-gray-500 px-1">
-                <span>{t('idx.indexed_label')}: <span className="text-gray-300">{db.indexed}</span></span>
-                <span>{t('idx.kept_label')}: <span className="text-blue-300">{db.kept}</span></span>
-                <span>{t('idx.ai_desc')}: <span className="text-green-300">{db.ai_done}</span>{db.ai_missing > 0 && <span className="text-yellow-400"> / {t('idx.missing_label')} {db.ai_missing}</span>}</span>
-                <span>{t('idx.videos_label')}: <span className="text-blue-300">{db.videos_indexed}</span>{db.videos_pending > 0 && <span className="text-yellow-400"> / {t('idx.pending_label')} {db.videos_pending}</span>}</span>
-                <span>#️⃣ Hash: <span className="text-purple-300">{db.hash_count}</span> / {db.total - db.missing - db.error}</span>
+                <span>{t('idx.indexed_label')}: <span className="text-gray-300">{fmt(db.indexed)}</span></span>
+                <span>{t('idx.kept_label')}: <span className="text-blue-300">{fmt(db.kept)}</span></span>
+                <span>{t('idx.ai_desc')}: <span className="text-green-300">{fmt(db.ai_done)}</span>{db.ai_missing > 0 && <span className="text-yellow-400"> / {t('idx.missing_label')} {fmt(db.ai_missing)}</span>}</span>
+                <span>{t('idx.videos_label')}: <span className="text-blue-300">{fmt(db.videos_indexed)}</span>{db.videos_pending > 0 && <span className="text-yellow-400"> / {t('idx.pending_label')} {fmt(db.videos_pending)}</span>}</span>
+                <span>#️⃣ Hash: <span className="text-purple-300">{fmt(db.hash_count)}</span> / {fmt(db.total - db.missing - db.error)}</span>
                 {db.gps_count > 0 && (
-                  <span>📍 GPS: <span className="text-green-300">{db.geocoded_count}</span> / {db.gps_count}</span>
+                  <span>📍 GPS: <span className="text-green-300">{fmt(db.geocoded_count)}</span> / {fmt(db.gps_count)}</span>
                 )}
-                <span>{t('common.errors')}: <span className="text-red-400">{db.error}</span></span>
               </div>
               {/* Format breakdown */}
               {db.formats && Object.keys(db.formats).length > 0 && (
@@ -384,7 +388,7 @@ export default function Indexing() {
         {/* Current phase stats (when running) */}
         {status.running && status.total > 0 && (
           <div className="flex items-center gap-4 text-xs text-gray-400 bg-gray-800/50 rounded p-2">
-            <span>{phaseLabel}: {status.processed}/{status.total}</span>
+            <span>{phaseLabel}: {fmt(status.processed)}/{fmt(status.total)}</span>
             <span>{t('common.errors')}: {status.errors}</span>
             {status.speed > 0 && status.phase === 'metadata' && (
               <span>{status.speed.toFixed(1)} {t('idx.imgs_per_s')} ({(1000 / status.speed).toFixed(0)} {t('idx.ms_per_img')})</span>
@@ -500,17 +504,17 @@ export default function Indexing() {
             onChange={e => setNewDir(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handleAddDir()}
             placeholder="/polku/kansioon"
-            className="flex-1 bg-gray-800 border border-gray-600 rounded px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-blue-500 font-mono"
+            className="flex-1 min-w-0 bg-gray-800 border border-gray-600 rounded px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:border-blue-500 font-mono"
           />
           <button
             onClick={() => handleAddDir()}
-            className="bg-blue-600 hover:bg-blue-700 text-white text-sm px-4 py-2 rounded transition-colors"
+            className="bg-blue-600 hover:bg-blue-700 text-white text-sm px-3 sm:px-4 py-2 rounded transition-colors"
           >
             {t('idx.add')}
           </button>
           <button
             onClick={() => setShowBrowser(true)}
-            className="bg-gray-700 hover:bg-gray-600 text-white text-sm px-4 py-2 rounded transition-colors"
+            className="bg-gray-700 hover:bg-gray-600 text-white text-sm px-3 sm:px-4 py-2 rounded transition-colors"
           >
             {t('idx.browse')}
           </button>

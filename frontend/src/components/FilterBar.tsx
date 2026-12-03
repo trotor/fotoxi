@@ -1,4 +1,5 @@
 import { useI18n } from '../i18n/useTranslation'
+import { useFormatCount } from '../format'
 
 interface FilterBarProps {
   dateFrom: string
@@ -10,7 +11,8 @@ interface FilterBarProps {
   onDateTo: (v: string) => void
   onCamera: (v: string) => void
   onMinQuality: (v: string) => void
-  onFilter: () => void
+  /** Apply the camera text (Enter or leaving the field). Other fields apply on change. */
+  onCameraCommit: () => void
 }
 
 const inputClass =
@@ -26,11 +28,12 @@ export default function FilterBar({
   onDateTo,
   onCamera,
   onMinQuality,
-  onFilter,
+  onCameraCommit,
 }: FilterBarProps) {
   const { t } = useI18n()
+  const fmt = useFormatCount()
   return (
-    <div className="flex flex-wrap items-center gap-3 py-3 border-b border-gray-800">
+    <div className="flex flex-wrap items-center gap-2 sm:gap-3 py-3 border-b border-gray-800">
       <input
         type="date"
         value={dateFrom}
@@ -48,6 +51,8 @@ export default function FilterBar({
         type="text"
         value={camera}
         onChange={e => onCamera(e.target.value)}
+        onKeyDown={e => e.key === 'Enter' && onCameraCommit()}
+        onBlur={onCameraCommit}
         className={`${inputClass} w-40`}
         placeholder={t('stats.cameras')}
       />
@@ -63,13 +68,7 @@ export default function FilterBar({
         <option value="0.7">{t('search.min_quality')} ≥ 0.7</option>
         <option value="0.9">{t('search.min_quality')} ≥ 0.9</option>
       </select>
-      <button
-        onClick={onFilter}
-        className="bg-blue-600 hover:bg-blue-700 text-white text-sm px-4 py-1.5 rounded transition-colors"
-      >
-        {t('search.filter')}
-      </button>
-      <span className="text-gray-400 text-sm ml-auto">{total} {t('search.images')}</span>
+      <span className="hidden md:inline text-gray-400 text-sm ml-auto">{fmt(total)} {t('search.images')}</span>
     </div>
   )
 }

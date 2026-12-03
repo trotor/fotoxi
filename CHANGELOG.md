@@ -2,6 +2,28 @@
 
 All notable changes to Fotoxi are documented here.
 
+## [0.6.0] - 2026-12-03
+
+UI/UX proposals from the 0.5.0 review, implemented.
+
+### Fixed
+- **"Clean up copies" now finds byte-identical copies** (#67) — two copies of one file share camera and EXIF time, so grouping also linked them as a burst, and the cleanup skips every burst group. Copies are no longer counted as burst frames. On a copy of the production DB, re-running "Find duplicates" raised the groups the cleanup can resolve from 213 to 1,223 and the reclaimable space from 5.3 GB to 7.2 GB. Existing groups keep their old type until "Find duplicates" is run again (decided groups are preserved). (`grouping/duplicates.py`)
+- **Map tiles work again** (#68) — CARTO's keyless basemaps now return only an "API key required" image. The map uses OpenStreetMap tiles, darkened in CSS. (`Map.tsx`, `index.css`)
+- **Lightbox EXIF values are formatted** (#69) — `1/98 s`, `2.7 mm`, `f/1.9` instead of raw floats; impossible apertures (0, corrupt EXIF) are hidden. (`format.ts`, `Search.tsx`)
+- **A full-size photo that is only in the cloud no longer shows as a blank image** (#73) — the server checks the file before streaming: a dataless File Provider file returns 409 `cloud_only`, another read error 503, instead of an empty 200. The lightbox keeps the thumbnail and says why. (`routes.py`, `Search.tsx`)
+- **A source folder listed twice is de-duplicated** on load and save; production had `~/Documents` twice, which scanned it twice and broke the list's React keys. (`routes.py`, `main.py`)
+- Map page: the empty black band above the map is gone, the place search no longer shrinks to two letters on a phone, and the map stacks above the photo list on narrow screens instead of a 50/50 split. (`App.tsx`, `Map.tsx`)
+- Indexing page no longer overflows a 390 px screen. (`Indexing.tsx`)
+- Untranslated Finnish strings in English mode (Stats "kuvaa", duplicate "Kopio" badge and best-pick reasons, lightbox "nearby"). The `Näytä::` double colon is fixed.
+
+### Changed
+- **Duplicates: one data-driven primary action** (#70) — the screen offered 8 ways to resolve a group. It now shows the photos first, then one action picked from the group: identical/visual copies → "Keep best, reject N"; a burst that contains identical copies → "Reject the N identical copies, keep every frame"; a pure burst → "Keep all". The alternative sits next to Previous/Skip, rarer actions (keep a folder, reject all) are under "More". Tapping a photo marks it for rejection; the keep/reject click mode toggle is removed. The group number, type and pHash distance share one muted line. Duplicate member images now include `file_hash` in the API. (`Duplicates.tsx`, `routes.py`)
+- **Same numbers everywhere, formatted for the UI language** (#71) — "Active" means not rejected, missing or failed on both Indexing and Stats (they showed 36,610 and 38,017); the Indexing card shows the active total with photos · videos under it. Counts use `fi-FI`/`en-US` grouping (`64 811`). Stats year labels show every 5th year on a phone. (`format.ts`, `Indexing.tsx`, `Stats.tsx`, others)
+- **Search: one search action, filters behind a toggle on phones** (#33) — the separate "Filter" button is gone: dates and quality apply on change, the camera on Enter/leaving the field, and "Search" runs everything. Below `md` the filters fold behind "Filters (n)" with the result count beside it, so the first photo starts at 201 px instead of about 550 px. (`Search.tsx`, `FilterBar.tsx`)
+- **Lightbox on phones** (#43) — full screen, the photo takes the space the info does not need, swipe or ‹ › for previous/next, larger touch targets, the AI description clamps to 3 lines (tap to expand), and the keyboard hint is shown only with a mouse. It is now a `role="dialog"` and focus moves to its close button. (`Search.tsx`)
+- One `<Routes>` block instead of two, which removes the "No routes matched location" warning on every page (#72). Two lint errors and two warnings fixed along the way (#72).
+- Dev server: `FOTOXI_API=http://127.0.0.1:8011 npm run dev` points the Vite proxy (now including the WebSocket) at another backend. (`vite.config.ts`)
+
 ## [0.5.1] - 2026-12-03
 
 ### Security

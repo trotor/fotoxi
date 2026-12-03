@@ -219,5 +219,21 @@
   "help.shortcut_close": "Sulje kuvanäkymä",
   "help.version": "Versio",
   "help.update_available": "Uusi versio saatavilla:",
-  "help.refresh_metadata": "Päivitä metatiedot tiedostosta"
+  "help.refresh_metadata": "Päivitä metatiedot tiedostosta",
+  "dup.keep_best_reject": "Säilytä paras, hylkää {n}",
+  "dup.reject_copies": "Hylkää {n} identtistä kopiota, säilytä sarjan kuvat",
+  "dup.confirm_selection": "Vahvista: säilytä {keep}, hylkää {reject}",
+  "dup.more_actions": "Lisää",
+  "dup.tap_hint": "Napauta kuvaa merkitäksesi sen hylättäväksi.",
+  "dup.clear_selection": "Tyhjennä valinta",
+  "dup.copy_badge": "Kopio",
+  "dup.reason_largest": "suurin",
+  "dup.reason_resolution": "paras resoluutio",
+  "dup.reason_original": "alkuperäinen sijainti",
+  "dup.reason_recommended": "suositeltu",
+  "search.filters": "Suodattimet",
+  "common.close": "Sulje",
+  "search.next": "Seuraava",
+  "search.nearby_place": "lähellä",
+  "search.full_unavailable": "Täysikokoista kuvaa ei saatu (tiedosto voi olla vain pilvessä). Näytetään pikkukuva."
 }

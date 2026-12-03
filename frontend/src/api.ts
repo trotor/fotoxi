@@ -18,8 +18,9 @@ export interface ImageData {
   exif_focal_length: number | null
   exif_aperture: number | null
   exif_iso: number | null
-  exif_exposure: string | null
+  exif_exposure: number | string | null
   phash: string | null
+  file_hash?: string | null
   ai_description: string | null
   ai_tags: string[]
   ai_quality_score: number | null
@@ -224,6 +225,7 @@ export interface DuplicatesResponse {
   total: number
   page: number
   limit: number
+  match_type_counts?: Record<string, number>
 }
 
 export async function getDuplicates(params?: { page?: number; limit?: number; match_type?: string }): Promise<DuplicatesResponse> {

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -44,6 +45,7 @@ def _image_to_dict(img: Image) -> Dict[str, Any]:
         "file_mtime": img.file_mtime,
         "source_type": img.source_type,
         "phash": img.phash,
+        "file_hash": img.file_hash,
         "dhash": img.dhash,
         "width": img.width,
         "height": img.height,
@@ -203,6 +205,27 @@ async def get_image_thumb(request: Request, image_id: int) -> FileResponse:
     return FileResponse(str(thumb_path), media_type="image/jpeg")
 
 
+# macOS: the file's data lives only in the cloud (File Provider "dataless" file).
+_SF_DATALESS = 0x40000000
+
+
+def _unreadable_reason(path: Path) -> Optional[str]:
+    """Return why ``path`` cannot be served right now, or None if it can.
+
+    A dataless cloud file would have to be downloaded first, and the File
+    Provider refuses that for a background service (EDEADLK), so it is
+    reported as ``"cloud_only"`` without trying.
+    """
+    try:
+        if getattr(os.stat(path), "st_flags", 0) & _SF_DATALESS:
+            return "cloud_only"
+        with open(path, "rb") as f:
+            f.read(1)
+    except OSError as exc:
+        return exc.strerror or str(exc)
+    return None
+
+
 @router.get("/images/{image_id}/full")
 async def get_image_full(request: Request, image_id: int):
     from sqlalchemy import select
@@ -216,6 +239,14 @@ async def get_image_full(request: Request, image_id: int):
     file_path = Path(img.file_path)
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Image file not found on disk")
+
+    # Probe before responding: once a FileResponse has started, a read error
+    # can only end it as an empty 200 (#73).
+    problem = await asyncio.to_thread(_unreadable_reason, file_path)
+    if problem == "cloud_only":
+        raise HTTPException(status_code=409, detail="cloud_only")
+    if problem is not None:
+        raise HTTPException(status_code=503, detail=f"File could not be read: {problem}")
 
     import mimetypes
     media_type = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
@@ -1429,6 +1460,9 @@ async def browse_directory(path: str = "~") -> Dict[str, Any]:
 async def update_settings(request: Request, body: SettingsUpdate) -> Dict[str, Any]:
     config = request.app.state.config
     update_data = body.model_dump(exclude_none=True)
+    if "source_dirs" in update_data:
+        # A folder listed twice was scanned twice and broke the UI list keys.
+        update_data["source_dirs"] = list(dict.fromkeys(update_data["source_dirs"]))
     for key, value in update_data.items():
         if hasattr(config, key):
             setattr(config, key, value)
@@ -1450,6 +1484,8 @@ async def _load_settings_from_db(request: Request) -> None:
         for row in rows:
             try:
                 value = json.loads(row.value)
+                if row.key == "source_dirs" and isinstance(value, list):
+                    value = list(dict.fromkeys(value))
                 if hasattr(config, row.key):
                     setattr(config, row.key, value)
             except (json.JSONDecodeError, TypeError):

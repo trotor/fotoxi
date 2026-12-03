@@ -6,6 +6,7 @@ import 'leaflet/dist/leaflet.css'
 import { getMapClusters, searchImages, thumbUrl, geocodeSearch } from '../api'
 import type { MapCluster, GeocodeSuggestion } from '../api'
 import { useI18n } from '../i18n/useTranslation'
+import { useFormatCount } from '../format'
 
 const PAGE_SIZE = 40
 
@@ -88,6 +89,7 @@ function MapLegend() {
 
 export default function MapPage() {
   const { t } = useI18n()
+  const fmt = useFormatCount()
   const navigate = useNavigate()
 
   const [bounds, setBounds] = useState<{ south: number; north: number; west: number; east: number } | null>(null)
@@ -218,11 +220,11 @@ export default function MapPage() {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   return (
-    <div className="flex flex-col h-[calc(100vh-48px)]">
+    <div className="flex flex-col h-[calc(100dvh-var(--nav-h,53px))]">
       {/* Top bar */}
-      <div className="flex items-center gap-3 px-4 py-2 bg-gray-900 border-b border-gray-800 flex-shrink-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 bg-gray-900 border-b border-gray-800 flex-shrink-0">
         {/* Place search */}
-        <div className="relative flex-1 max-w-sm">
+        <div className="relative basis-full sm:basis-auto sm:flex-1 sm:max-w-sm">
           <input
             type="text"
             value={placeQuery}
@@ -291,7 +293,7 @@ export default function MapPage() {
             <span className="text-xs text-green-300">
               📍 {selectedLabel || `${selectedLocation.lat.toFixed(3)}, ${selectedLocation.lon.toFixed(3)}`}
             </span>
-            <span className="text-xs text-gray-500">{totalImages} {t('search.images')}</span>
+            <span className="text-xs text-gray-500">{fmt(totalImages)} {t('search.images')}</span>
             <button
               onClick={() => navigate(`/search?lat=${selectedLocation.lat}&lon=${selectedLocation.lon}&radius=${selectedRadius}`)}
               className="text-xs px-2 py-0.5 rounded bg-blue-700 hover:bg-blue-600 text-white"
@@ -305,20 +307,24 @@ export default function MapPage() {
       </div>
 
       {/* Map + Gallery split */}
-      <div className="flex flex-1 min-h-0">
-        {/* Map */}
-        <div className={`relative ${selectedLocation ? 'w-1/2' : 'w-full'} transition-all duration-300`}>
+      <div className="flex flex-col md:flex-row flex-1 min-h-0">
+        {/* Map: stacked above the photos on a phone, side by side from md up */}
+        <div className={`relative flex-1 min-h-0 ${selectedLocation ? 'md:w-1/2' : 'md:w-full'} transition-all duration-300`}>
           <MapLegend />
           <MapContainer
             center={[63.0, 27.0]}
             zoom={6}
             doubleClickZoom={false}
-            className="h-full w-full"
+            className="!absolute inset-0"
             style={{ background: '#1a1a2e' }}
           >
+            {/* Keyless OSM tiles, darkened in CSS (.map-tiles-dark). CARTO's
+                keyless basemaps now serve only an "API key required" image (#68). */}
             <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-              url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              maxZoom={19}
+              className="map-tiles-dark"
             />
             <MapEvents onBoundsChange={handleBoundsChange} onMapClick={handleMapClick} />
             {flyTarget && <FlyTo center={flyTarget.center} zoom={flyTarget.zoom} />}
@@ -351,7 +357,7 @@ export default function MapPage() {
                   <div className="text-center">
                     <img src={thumbUrl(cluster.sample_id)} alt="" className="w-24 h-24 object-cover rounded mb-1" />
                     <div className="font-medium">{cluster.location_name || `${cluster.lat.toFixed(3)}, ${cluster.lon.toFixed(3)}`}</div>
-                    <div className="text-gray-500">{cluster.count} {t('search.images')}</div>
+                    <div className="text-gray-500">{fmt(cluster.count)} {t('search.images')}</div>
                   </div>
                 </Popup>
               </CircleMarker>
@@ -361,7 +367,7 @@ export default function MapPage() {
 
         {/* Image gallery */}
         {selectedLocation && (
-          <div className="w-1/2 overflow-y-auto bg-gray-950 border-l border-gray-800 p-2">
+          <div className="flex-1 min-h-0 md:w-1/2 overflow-y-auto bg-gray-950 border-t md:border-t-0 md:border-l border-gray-800 p-2">
             {images.length === 0 ? (
               <div className="text-center py-12 text-gray-500">{t('search.no_results')}</div>
             ) : (

@@ -176,6 +176,8 @@ async def _load_persisted_settings(config: Config, session_factory) -> None:
         for row in rows:
             try:
                 value = json.loads(row.value)
+                if row.key == "source_dirs" and isinstance(value, list):
+                    value = list(dict.fromkeys(value))  # older versions could store a folder twice
                 if hasattr(config, row.key):
                     setattr(config, row.key, value)
             except (json.JSONDecodeError, TypeError):

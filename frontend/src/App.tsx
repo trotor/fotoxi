@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { BrowserRouter, NavLink, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, NavLink, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { useI18n } from './i18n/useTranslation'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Search from './pages/Search'
@@ -180,15 +180,39 @@ function MobileMenu() {
   )
 }
 
+function PaddedPage() {
+  return (
+    <main className="max-w-7xl mx-auto px-4 py-6 pwa-safe-bottom">
+      <Outlet />
+    </main>
+  )
+}
+
+/** Publish the nav bar height as --nav-h, so full-screen pages (the map) can size themselves. */
+function useNavHeightVar() {
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const update = () => document.documentElement.style.setProperty('--nav-h', `${el.offsetHeight}px`)
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return ref
+}
+
 export default function App() {
   const { t } = useI18n()
   const { current, latest } = useVersion()
+  const navRef = useNavHeightVar()
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <UIProvider>
         <div className="min-h-screen bg-gray-950 text-gray-100">
-          <nav className="bg-gray-900 border-b border-gray-700 pwa-safe-top pb-3">
+          <nav ref={navRef} className="bg-gray-900 border-b border-gray-700 pwa-safe-top pb-3">
             <div className="max-w-7xl mx-auto px-4 flex items-center gap-2">
               <img src="/favicon.svg" alt="Fotoxi" className="w-7 h-7" />
               <div className="mr-4">
@@ -205,17 +229,17 @@ export default function App() {
               <MobileMenu />
             </div>
           </nav>
-          <main className="max-w-7xl mx-auto px-4 py-6 pwa-safe-bottom">
-            <Routes>
+          {/* One <Routes> block: two separate ones each warned about the other's paths. */}
+          <Routes>
+            <Route element={<PaddedPage />}>
               <Route path="/" element={<Navigate to="/search" replace />} />
               <Route path="/search" element={<Search />} />
               <Route path="/duplicates" element={<Duplicates />} />
               <Route path="/indexing" element={<Indexing />} />
               <Route path="/stats" element={<Stats />} />
               <Route path="/settings" element={<Settings />} />
-            </Routes>
-          </main>
-          <Routes>
+            </Route>
+            {/* The map fills the rest of the screen, without the page padding. */}
             <Route path="/map" element={<MapPage />} />
           </Routes>
         </div>

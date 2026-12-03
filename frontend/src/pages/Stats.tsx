@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { getStats } from '../api'
 import { useI18n } from '../i18n/useTranslation'
+import { useFormatCount } from '../format'
 
 function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
@@ -20,9 +21,11 @@ export default function Stats() {
   const [expandedYear, setExpandedYear] = useState<string | null>(null)
 
   const { t } = useI18n()
+  const fmt = useFormatCount()
   if (isLoading || !stats) return <div className="text-gray-400 py-12 text-center">{t('search.loading')}</div>
 
-  const active = (stats.status_counts.indexed || 0) + (stats.status_counts.kept || 0)
+  // Same definition as the Indexing page: everything not rejected, missing or failed.
+  const active = (stats.status_counts.indexed || 0) + (stats.status_counts.kept || 0) + (stats.status_counts.pending || 0)
   const maxYear = Math.max(...stats.years.map(y => y.count), 1)
 
   // Navigate to search with filters
@@ -38,16 +41,16 @@ export default function Stats() {
       {/* Overview cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-gray-900 rounded-lg p-4 text-center">
-          <p className="text-3xl font-bold text-gray-100">{stats.total.toLocaleString()}</p>
+          <p className="text-3xl font-bold text-gray-100">{fmt(stats.total)}</p>
           <p className="text-xs text-gray-400 mt-1">{t('stats.files')}</p>
         </div>
         <div className="bg-gray-900 rounded-lg p-4 text-center cursor-pointer hover:bg-gray-800"
           onClick={() => goSearch({})}>
-          <p className="text-3xl font-bold text-green-300">{active.toLocaleString()}</p>
+          <p className="text-3xl font-bold text-green-300">{fmt(active)}</p>
           <p className="text-xs text-green-400 mt-1">{t('stats.active')}</p>
         </div>
         <div className="bg-gray-900 rounded-lg p-4 text-center">
-          <p className="text-3xl font-bold text-blue-300">{stats.gps_count.toLocaleString()}</p>
+          <p className="text-3xl font-bold text-blue-300">{fmt(stats.gps_count)}</p>
           <p className="text-xs text-blue-400 mt-1">{t('stats.gps')}</p>
         </div>
         <div className="bg-gray-900 rounded-lg p-4 text-center">
@@ -61,8 +64,8 @@ export default function Stats() {
         <div className="bg-gray-900 rounded-lg p-4 cursor-pointer hover:bg-gray-800"
           onClick={() => navigate('/duplicates')}>
           <h3 className="text-sm font-medium text-gray-300 mb-2">{t('stats.duplicates')}</h3>
-          <p className="text-2xl font-bold text-yellow-300">{stats.duplicate_groups.toLocaleString()}</p>
-          <p className="text-xs text-gray-500">{t('stats.groups')} ({stats.duplicate_images.toLocaleString()} {t('dup.images')})</p>
+          <p className="text-2xl font-bold text-yellow-300">{fmt(stats.duplicate_groups)}</p>
+          <p className="text-xs text-gray-500">{t('stats.groups')} ({fmt(stats.duplicate_images)} {t('dup.images')})</p>
         </div>
         <div className="bg-gray-900 rounded-lg p-4">
           <h3 className="text-sm font-medium text-gray-300 mb-2">{t('stats.period')}</h3>
@@ -79,11 +82,13 @@ export default function Stats() {
 
         {/* Year bars - always visible */}
         <div className="flex items-end gap-1 h-28">
-          {stats.years.map(y => {
+          {stats.years.map((y, i) => {
             const isSelected = expandedYear === y.year
+            // On a phone the bars are a few px wide: label only every 5th year.
+            const narrowLabel = isSelected || i % 5 === 0 || i === stats.years.length - 1
             return (
               <div key={y.year} className="flex-1 flex flex-col items-center justify-end h-full min-w-0 cursor-pointer group"
-                title={`${y.year}: ${y.count} kuvaa`}>
+                title={`${y.year}: ${fmt(y.count)} ${t('search.images')}`}>
                 <div
                   onClick={() => goSearch({ date_from: `${y.year}-01-01`, date_to: `${y.year}-12-31` })}
                   className={`w-full rounded-t min-h-[2px] transition-colors ${
@@ -93,7 +98,9 @@ export default function Stats() {
                 />
                 <button
                   onClick={() => setExpandedYear(isSelected ? null : y.year)}
-                  className={`text-xs mt-1 truncate w-full text-center transition-colors ${
+                  className={`text-xs mt-1 w-full text-center whitespace-nowrap sm:truncate transition-colors ${
+                    narrowLabel ? '' : 'invisible sm:visible'
+                  } ${
                     isSelected ? 'text-blue-300 font-bold' : 'text-gray-600 group-hover:text-gray-300'
                   }`}
                 >
@@ -119,7 +126,7 @@ export default function Stats() {
           return (
             <div className="border-t border-gray-800 pt-3">
               <div className="flex items-center justify-between mb-2">
-                <p className="text-xs text-gray-400">{expandedYear} — {yearTotal.toLocaleString()} kuvaa</p>
+                <p className="text-xs text-gray-400">{expandedYear} — {fmt(yearTotal)} {t('search.images')}</p>
                 <button
                   onClick={() => goSearch({ date_from: `${expandedYear}-01-01`, date_to: `${expandedYear}-12-31` })}
                   className="text-xs text-blue-400 hover:text-blue-300"
@@ -135,7 +142,7 @@ export default function Stats() {
                       const lastDay = new Date(Number(y), Number(mo), 0).getDate()
                       goSearch({ date_from: `${m.month}-01`, date_to: `${m.month}-${lastDay}` })
                     }}
-                    title={`${m.label} ${expandedYear}: ${m.count} kuvaa`}>
+                    title={`${m.label} ${expandedYear}: ${fmt(m.count)} ${t('search.images')}`}>
                     {m.count > 0 && <span className="text-xs text-gray-500 group-hover:text-gray-300 mb-1">{m.count}</span>}
                     <div
                       className="w-full bg-green-600 group-hover:bg-green-400 rounded-t min-h-[2px] transition-colors"
@@ -166,7 +173,7 @@ export default function Stats() {
                 <div className="flex-1 bg-gray-800 rounded h-4 overflow-hidden">
                   <div className="bg-blue-700 h-full rounded" style={{ width: `${pct}%` }} />
                 </div>
-                <span className="text-xs text-gray-500 w-16 text-right flex-shrink-0">{cam.count.toLocaleString()}</span>
+                <span className="text-xs text-gray-500 w-16 text-right flex-shrink-0">{fmt(cam.count)}</span>
               </div>
             )
           })}
@@ -186,7 +193,7 @@ export default function Stats() {
           {Object.entries(stats.status_counts).sort(([,a],[,b]) => b - a).map(([status, count]) => (
             <div key={status} className="text-center cursor-pointer hover:bg-gray-800 rounded p-2 transition-colors"
               onClick={() => goSearch({ status })}>
-              <p className="text-lg font-bold text-gray-200">{count.toLocaleString()}</p>
+              <p className="text-lg font-bold text-gray-200">{fmt(count)}</p>
               <p className="text-xs text-gray-500">{t(`status.${status}`)}</p>
             </div>
           ))}

@@ -5,6 +5,7 @@ import { getDuplicates, findDuplicates, bulkResolveDuplicates, thumbUrl,
          unresolveDuplicateGroup, getSettings } from '../api'
 import { useI18n } from '../i18n/useTranslation'
 import { useToast } from '../components/Toast'
+import { useFormatCount } from '../format'
 
 /** Human-readable byte size */
 function formatBytes(bytes: number): string {
@@ -63,16 +64,16 @@ function pathScore(path: string | null): number {
 }
 
 /** Determine why this image is recommended */
-function bestReason(m: DuplicateMember, members: DuplicateMember[]): string {
+function bestReason(m: DuplicateMember, members: DuplicateMember[], t: (k: string) => string): string {
   const img = m.image
   if (!img) return ''
   const reasons: string[] = []
   const maxSize = Math.max(...members.map(m2 => m2.image?.file_size ?? 0))
   const maxPixels = Math.max(...members.map(m2 => (m2.image?.width ?? 0) * (m2.image?.height ?? 0)))
-  if (img.file_size === maxSize && members.length > 1) reasons.push('suurin')
-  if ((img.width ?? 0) * (img.height ?? 0) === maxPixels && maxPixels > 0) reasons.push('paras resoluutio')
-  if (pathScore(img.file_path) >= 20) reasons.push('alkuperainen sijainti')
-  return reasons.join(', ') || 'suositeltu'
+  if (img.file_size === maxSize && members.length > 1) reasons.push(t('dup.reason_largest'))
+  if ((img.width ?? 0) * (img.height ?? 0) === maxPixels && maxPixels > 0) reasons.push(t('dup.reason_resolution'))
+  if (pathScore(img.file_path) >= 20) reasons.push(t('dup.reason_original'))
+  return reasons.join(', ') || t('dup.reason_recommended')
 }
 
 function findBest(members: DuplicateMember[]): number {
@@ -105,15 +106,6 @@ export default function Duplicates() {
   const [cleanupPreview, setCleanupPreview] = useState<BulkResolveSummary | null>(null)
   const [cleanupBusy, setCleanupBusy] = useState(false)
   const [cleanupDone, setCleanupDone] = useState<string | null>(null)
-  const [selectMode, setSelectMode] = useState<'keep' | 'reject'>(
-    () => (localStorage.getItem('fotoxi_dupSelectMode') === 'reject' ? 'reject' : 'keep')
-  )
-
-  function changeSelectMode(mode: 'keep' | 'reject') {
-    setSelectMode(mode)
-    localStorage.setItem('fotoxi_dupSelectMode', mode)
-  }
-
   const { data: dupData, isLoading, isError } = useQuery({
     queryKey: ['duplicates', dupPage, matchTypeFilter],
     queryFn: () => getDuplicates({ page: dupPage, limit: 20, match_type: matchTypeFilter || undefined }),
@@ -121,7 +113,7 @@ export default function Duplicates() {
 
   const groups = dupData?.groups ?? []
   const totalGroups = dupData?.total ?? 0
-  const matchTypeCounts: Record<string, number> = (dupData as any)?.match_type_counts ?? {}
+  const matchTypeCounts: Record<string, number> = dupData?.match_type_counts ?? {}
 
   const resolveMutation = useMutation({
     mutationFn: async ({ groupId, keepIds, rejectIds }: { groupId: number; keepIds: number[]; rejectIds: number[] }) => {
@@ -142,11 +134,28 @@ export default function Duplicates() {
 
   const group: DuplicateGroup | null = groups[groupIndex] ?? null
   const isBurst = !!group && group.match_type.includes('burst')
-  const members = group?.members ?? []
+  const members = useMemo(() => group?.members ?? [], [group])
   const groupRejected = group ? (rejected[group.id] ?? new Set<number>()) : new Set<number>()
   const keptCount = members.length - groupRejected.size
 
   const suggestedBestId = useMemo(() => findBest(members), [members])
+
+  // Byte-identical copies inside the group: per file hash, keep the best copy
+  // and mark the others. A burst group can contain copies of one of its frames.
+  const copyRejectIds = useMemo(() => {
+    const byHash = new Map<string, DuplicateMember[]>()
+    for (const m of members) {
+      const h = m.image?.file_hash
+      if (h) byHash.set(h, [...(byHash.get(h) ?? []), m])
+    }
+    const ids: number[] = []
+    for (const same of byHash.values()) {
+      if (same.length < 2) continue
+      const keep = findBest(same)
+      ids.push(...same.filter(m => m.image_id !== keep).map(m => m.image_id))
+    }
+    return ids
+  }, [members])
 
   const folders = useMemo(() => {
     const set = new Set(members.map(m => m.image ? folderOf(m.image.file_path) : '').filter(Boolean))
@@ -154,6 +163,7 @@ export default function Duplicates() {
   }, [members])
 
   const { t } = useI18n()
+  const fmt = useFormatCount()
   const MATCH_TYPE_LABELS = useMatchLabels()
 
   const [scanning, setScanning] = useState(false)
@@ -196,7 +206,7 @@ export default function Duplicates() {
       const summary = await bulkResolveDuplicates({ dry_run: false })
       setCleanupPreview(null)
       setCleanupDone(
-        `${t('dup.cleanup_done')}: ${summary.rejected} ${t('dup.images')} · ${formatBytes(summary.reclaimable_bytes)}`
+        `${t('dup.cleanup_done')}: ${fmt(summary.rejected)} ${t('dup.images')} · ${formatBytes(summary.reclaimable_bytes)}`
       )
       setGroupIndex(0)
       setDupPage(1)
@@ -238,28 +248,6 @@ export default function Duplicates() {
       }
       return { ...prev, [group.id]: current }
     })
-  }
-
-  /** Keep-mode: clicking picks the single keeper (everything else rejected). */
-  function selectKeeper(imageId: number) {
-    if (!group) return
-    setRejected(prev => {
-      const current = prev[group.id] ?? new Set<number>()
-      const keptIds = members.map(m => m.image_id).filter(id => !current.has(id))
-      // Clicking the current sole keeper clears the selection.
-      if (keptIds.length === 1 && keptIds[0] === imageId) {
-        const next = { ...prev }
-        delete next[group.id]
-        return next
-      }
-      const others = new Set(members.map(m => m.image_id).filter(id => id !== imageId))
-      return { ...prev, [group.id]: others }
-    })
-  }
-
-  function handleImageClick(imageId: number) {
-    if (selectMode === 'keep') selectKeeper(imageId)
-    else toggleReject(imageId)
   }
 
   /** Shared post-resolve cleanup: clear this group's local rejection state, advance
@@ -360,13 +348,21 @@ export default function Duplicates() {
     await resolveAndNext(keepIds, rejectIds)
   }
 
-  /** Manual select: keep largest, show in UI (don't confirm yet) */
-  function handleAutoSelect() {
+  /** Burst with copies: reject only the extra copies, keep every distinct frame. */
+  async function handleRejectCopies() {
+    if (!group || copyRejectIds.length === 0) return
+    const rejectSet = new Set(copyRejectIds)
+    const keepIds = members.map(m => m.image_id).filter(id => !rejectSet.has(id))
+    await resolveAndNext(keepIds, copyRejectIds)
+  }
+
+  function clearSelection() {
     if (!group) return
-    const toReject = new Set(
-      members.filter(m => m.image_id !== suggestedBestId).map(m => m.image_id)
-    )
-    setRejected(prev => ({ ...prev, [group.id]: toReject }))
+    setRejected(prev => {
+      const next = { ...prev }
+      delete next[group.id]
+      return next
+    })
   }
 
   async function handleConfirm() {
@@ -409,18 +405,54 @@ export default function Duplicates() {
   const bestMember = members.find(m => m.image_id === suggestedBestId)
   const bestImg = bestMember?.image
 
+  const selectionActive = groupRejected.size > 0
+  const otherCount = members.length - 1
+  const phashRange = (() => {
+    const bestPhash = bestImg?.phash
+    if (!bestPhash) return null
+    const dists = members
+      .filter(m2 => m2.image_id !== suggestedBestId && m2.image?.phash)
+      .map(m2 => hammingDistance(m2.image!.phash, bestPhash))
+      .filter((d): d is number => d !== null)
+    if (!dists.length) return null
+    const min = Math.min(...dists)
+    const max = Math.max(...dists)
+    return min === max ? `${min}` : `${min}–${max}`
+  })()
+
+  // One primary action, picked from the data (#70):
+  //   manual selection → confirm it; copies → keep best; burst with copies →
+  //   drop only the copies; pure burst → keep all frames.
+  type Action = { label: string; onClick: () => void; tone: 'primary' | 'secondary' }
+  let primary: Action
+  let secondary: Action | null = null
+  if (selectionActive) {
+    primary = {
+      label: t('dup.confirm_selection').replace('{keep}', fmt(keptCount)).replace('{reject}', fmt(groupRejected.size)),
+      onClick: handleConfirm, tone: 'primary',
+    }
+  } else if (!isBurst) {
+    primary = { label: t('dup.keep_best_reject').replace('{n}', fmt(otherCount)), onClick: handleAutoConfirm, tone: 'primary' }
+  } else if (copyRejectIds.length > 0) {
+    primary = { label: t('dup.reject_copies').replace('{n}', fmt(copyRejectIds.length)), onClick: handleRejectCopies, tone: 'primary' }
+    secondary = { label: `${t('dup.keep_all')} (${members.length})`, onClick: handleKeepAll, tone: 'secondary' }
+  } else {
+    primary = { label: `${t('dup.keep_all')} (${members.length})`, onClick: handleKeepAll, tone: 'primary' }
+    secondary = { label: t('dup.keep_best_reject').replace('{n}', fmt(otherCount)), onClick: handleBurstReduce, tone: 'secondary' }
+  }
+
   return (
-    <div className="space-y-4 max-w-4xl mx-auto p-4">
+    <div className="space-y-4 max-w-4xl mx-auto">
       {/* Actions + filter */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs text-gray-500">{t('search.show')}:</span>
+      <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 [&>*]:shrink-0">
+        <span className="text-xs text-gray-500">{t('search.show')}</span>
         <button
           onClick={() => { setMatchTypeFilter(''); setDupPage(1); setGroupIndex(0) }}
           className={`text-xs px-2 py-1 rounded transition-colors ${
             !matchTypeFilter ? 'bg-blue-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
           }`}
         >
-          {t('search.all')} ({Object.values(matchTypeCounts).reduce((a, b) => a + b, 0) || totalGroups})
+          {t('search.all')} ({fmt(Object.values(matchTypeCounts).reduce((a, b) => a + b, 0) || totalGroups)})
         </button>
         {Object.entries(matchTypeCounts).sort(([,a], [,b]) => b - a).map(([type, count]) => (
           <button
@@ -430,10 +462,9 @@ export default function Duplicates() {
               matchTypeFilter === type ? 'bg-blue-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
             }`}
           >
-            {MATCH_TYPE_LABELS[type] ?? type} ({count})
+            {MATCH_TYPE_LABELS[type] ?? type} ({fmt(count)})
           </button>
         ))}
-        <div className="ml-auto">{findButton}</div>
       </div>
 
       {/* Bulk cleanup of copy-type duplicates (keep best, reject rest) */}
@@ -452,8 +483,8 @@ export default function Duplicates() {
           ) : (
             <div className="flex items-center gap-3 flex-wrap">
               <span className="text-sm text-gray-200">
-                {t('dup.cleanup_reject')} <span className="text-red-400 font-medium">{cleanupPreview.rejected}</span> {t('dup.images')}
-                {' · '}<span className="text-gray-300">{cleanupPreview.groups}</span> {t('dup.cleanup_groups')}
+                {t('dup.cleanup_reject')} <span className="text-red-400 font-medium">{fmt(cleanupPreview.rejected)}</span> {t('dup.images')}
+                {' · '}<span className="text-gray-300">{fmt(cleanupPreview.groups)}</span> {t('dup.cleanup_groups')}
                 {' · '}{t('dup.cleanup_frees')} <span className="text-green-400 font-medium">{formatBytes(cleanupPreview.reclaimable_bytes)}</span>
               </span>
               <button
@@ -475,135 +506,29 @@ export default function Duplicates() {
             >
               🧹 {cleanupBusy ? t('dup.cleanup_checking') : t('dup.cleanup_copies')}
             </button>
-            <span className="text-xs text-gray-500">{t('dup.cleanup_hint')}</span>
+            <span className="hidden sm:inline text-xs text-gray-500">{t('dup.cleanup_hint')}</span>
+            <button
+              onClick={handleFindDuplicates}
+              disabled={scanning}
+              className="ml-auto text-xs px-3 py-1.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-600 disabled:opacity-50 disabled:cursor-wait"
+            >
+              {scanning ? t('dup.scanning') : t('dup.find_duplicates')}
+            </button>
           </div>
         )}
       </div>
 
-      {/* Progress */}
-      <div className="flex justify-between items-center text-sm text-gray-400">
-        <span>{t('dup.group')} {(dupPage - 1) * 20 + groupIndex + 1} / {totalGroups}</span>
-        <span className="bg-gray-800 px-2 py-0.5 rounded text-xs">
-          {MATCH_TYPE_LABELS[group.match_type] ?? group.match_type}
-        </span>
+      {/* Group position, type and distance in one muted line */}
+      <p className="text-xs text-gray-500 flex flex-wrap gap-x-2 gap-y-1">
+        <span className="text-gray-300">{t('dup.group')} {fmt((dupPage - 1) * 20 + groupIndex + 1)} / {fmt(totalGroups)}</span>
+        <span>·</span>
+        <span>{MATCH_TYPE_LABELS[group.match_type] ?? group.match_type}</span>
+        <span>·</span>
         <span>{members.length} {t('dup.images')}</span>
-        {(() => {
-          const bestPhash = members.find(m2 => m2.image_id === suggestedBestId)?.image?.phash
-          if (!bestPhash) return null
-          const dists = members
-            .filter(m2 => m2.image_id !== suggestedBestId && m2.image?.phash)
-            .map(m2 => hammingDistance(m2.image!.phash, bestPhash))
-            .filter((d): d is number => d !== null)
-          if (!dists.length) return null
-          const min = Math.min(...dists)
-          const max = Math.max(...dists)
-          return (
-            <span className="text-xs text-gray-500">
-              {t('dup.phash_distance')}: {min === max ? min : `${min}-${max}`}
-            </span>
-          )
-        })()}
-      </div>
+        {phashRange !== null && (<><span>·</span><span>{t('dup.phash_distance')} {phashRange}</span></>)}
+      </p>
 
-      {/* Default action - prominent. Bursts default to 'keep all' (never auto-reject frames). */}
-      {isBurst ? (
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={handleKeepAll}
-              disabled={resolveMutation.isPending}
-              className="flex-1 min-w-[9rem] bg-green-700 hover:bg-green-600 disabled:opacity-40 text-white text-sm px-4 py-3 rounded-lg transition-colors font-medium"
-            >
-              {t('dup.burst_keep_all')} ({members.length})
-            </button>
-            <button
-              onClick={handleBurstReduce}
-              disabled={resolveMutation.isPending || members.length < 2}
-              className="flex-1 min-w-[9rem] bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-gray-200 text-sm px-4 py-3 rounded-lg border border-gray-600 transition-colors font-medium"
-            >
-              {t('dup.keep_recommended_short')} ({t('dup.reject_count')} {members.length - 1})
-            </button>
-          </div>
-          <p className="text-xs text-amber-400/80">{t('dup.burst_note')}</p>
-        </div>
-      ) : (
-        <button
-          onClick={handleAutoConfirm}
-          disabled={resolveMutation.isPending}
-          className="w-full bg-green-700 hover:bg-green-600 disabled:opacity-40 text-white text-sm px-4 py-3 rounded-lg transition-colors font-medium"
-        >
-          {bestImg
-            ? `${t('dup.keep_recommended')} (${bestImg.file_name.slice(0, 30)}${bestImg.file_name.length > 30 ? '...' : ''} · ${(bestImg.file_size / 1024 / 1024).toFixed(1)} MB)`
-            : t('dup.keep_recommended_full')}
-        </button>
-      )}
-
-      {/* Other actions */}
-      <div className="flex flex-wrap gap-2">
-        <button
-          onClick={handleAutoSelect}
-          disabled={resolveMutation.isPending}
-          className="bg-green-900/40 hover:bg-green-800/60 disabled:opacity-40 text-green-300 text-xs px-3 py-1.5 rounded border border-green-700 transition-colors font-medium"
-        >
-          ⌾ {t('dup.select_recommended')}
-        </button>
-        <button
-          onClick={handleKeepAll}
-          disabled={resolveMutation.isPending}
-          className="bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-gray-300 text-xs px-3 py-1.5 rounded border border-gray-600 transition-colors"
-        >
-          {t('dup.keep_all')}
-        </button>
-        <button
-          onClick={handleRejectAll}
-          disabled={resolveMutation.isPending}
-          className="bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-red-400 text-xs px-3 py-1.5 rounded border border-red-900 transition-colors"
-        >
-          {t('dup.reject_all')}
-        </button>
-
-        {folders.length > 1 && folders.map(folder => {
-          const folderCount = members.filter(m => m.image && folderOf(m.image.file_path) === folder).length
-          const rejectCount = members.length - folderCount
-          return (
-            <button
-              key={folder}
-              onClick={() => handleKeepFolderConfirm(folder)}
-              disabled={resolveMutation.isPending || rejectCount === 0}
-              className="bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-blue-400 text-xs px-3 py-1.5 rounded border border-blue-900 transition-colors"
-              title={folder}
-            >
-              {t('dup.keep_folder')} .../{shortFolder(folder).split('/').pop()} ({t('dup.reject_count')} {rejectCount})
-            </button>
-          )
-        })}
-      </div>
-
-      {/* Manual selection: click-mode toggle + preselect the recommended keeper */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs text-gray-600">{t('dup.mode_label')}</span>
-        <div className="inline-flex rounded overflow-hidden border border-gray-700 text-xs">
-          <button
-            onClick={() => changeSelectMode('keep')}
-            className={`px-2 py-1 transition-colors ${
-              selectMode === 'keep' ? 'bg-blue-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            {t('dup.mode_keep')}
-          </button>
-          <button
-            onClick={() => changeSelectMode('reject')}
-            className={`px-2 py-1 transition-colors ${
-              selectMode === 'reject' ? 'bg-blue-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
-            }`}
-          >
-            {t('dup.mode_reject')}
-          </button>
-        </div>
-        <span className="text-xs text-gray-600">{t('dup.mode_hint')}</span>
-      </div>
-
-      {/* Image grid */}
+      {/* Image grid: tap marks a photo for rejection, tap again to undo */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
         {members.map((m: DuplicateMember) => {
           const img = m.image
@@ -616,7 +541,9 @@ export default function Duplicates() {
           return (
             <div
               key={m.image_id}
-              onClick={() => handleImageClick(m.image_id)}
+              onClick={() => toggleReject(m.image_id)}
+              role="button"
+              aria-pressed={isRejected}
               className={`relative rounded-lg overflow-hidden cursor-pointer transition-all border-2 ${
                 isRejected
                   ? 'border-red-600 opacity-40 scale-95'
@@ -640,7 +567,7 @@ export default function Duplicates() {
               )}
               {isSuggested && !isRejected && (
                 <div className="absolute top-1 right-1 bg-green-600 text-white text-xs px-1.5 py-0.5 rounded">
-                  {bestReason(m, members)}
+                  {bestReason(m, members, t)}
                 </div>
               )}
               {isKept && !isSuggested && (
@@ -650,7 +577,7 @@ export default function Duplicates() {
               )}
               {isDerivative && !isRejected && (
                 <div className="absolute top-1 left-1 bg-yellow-700 text-yellow-200 text-xs px-1.5 py-0.5 rounded">
-                  Kopio
+                  {t('dup.copy_badge')}
                 </div>
               )}
               <div className="p-2 bg-gray-900 space-y-0.5">
@@ -685,36 +612,76 @@ export default function Duplicates() {
           )
         })}
       </div>
-
-      {/* Status */}
-      {groupRejected.size > 0 && (
-        <div className="text-sm text-gray-400">
-          {t('dup.keeping')}: <span className="text-green-400 font-medium">{keptCount}</span> ·
-          {t('dup.rejecting')}: <span className="text-red-400 font-medium">{groupRejected.size}</span>
-        </div>
-      )}
-
-      {/* Navigation */}
-      <div className="flex gap-3">
-        <button
-          onClick={() => setGroupIndex(i => Math.max(0, i - 1))}
-          disabled={groupIndex === 0}
-          className="px-4 py-2 bg-gray-800 hover:bg-gray-700 disabled:opacity-40 rounded text-sm"
-        >
-          {t('dup.prev')}
-        </button>
-        <button onClick={handleSkip} className="px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded text-sm">
-          {t('dup.skip')}
-        </button>
-        {groupRejected.size > 0 && (
-          <button
-            onClick={handleConfirm}
-            disabled={resolveMutation.isPending}
-            className="px-4 py-2 bg-green-700 hover:bg-green-600 disabled:opacity-40 rounded text-sm ml-auto"
-          >
-            {resolveMutation.isPending ? t('common.saving') : `${t('dup.confirm')} (${groupRejected.size})`}
-          </button>
+      <p className="text-xs text-gray-600">
+        {isBurst && !selectionActive && copyRejectIds.length === 0 ? `${t('dup.burst_note')} ` : ''}
+        {t('dup.tap_hint')}
+        {selectionActive && (
+          <button onClick={clearSelection} className="ml-2 text-gray-400 underline hover:text-gray-200">{t('dup.clear_selection')}</button>
         )}
+      </p>
+
+      {/* Primary action, then the alternatives */}
+      <div className="space-y-2">
+        <button
+          onClick={primary.onClick}
+          disabled={resolveMutation.isPending}
+          className="w-full bg-green-700 hover:bg-green-600 disabled:opacity-40 text-white text-sm px-4 py-3 rounded-lg transition-colors font-medium"
+        >
+          {resolveMutation.isPending ? t('common.saving') : primary.label}
+        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setGroupIndex(i => Math.max(0, i - 1))}
+            disabled={groupIndex === 0}
+            className="px-4 py-2 bg-gray-800 hover:bg-gray-700 disabled:opacity-40 rounded text-sm"
+          >
+            {t('dup.prev')}
+          </button>
+          <button onClick={handleSkip} className="px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded text-sm">
+            {t('dup.skip')}
+          </button>
+          {secondary && !selectionActive && (
+            <button
+              onClick={secondary.onClick}
+              disabled={resolveMutation.isPending}
+              className="px-4 py-2 bg-gray-800 hover:bg-gray-700 disabled:opacity-40 rounded text-sm text-gray-200 border border-gray-600"
+            >
+              {secondary.label}
+            </button>
+          )}
+          <details className="relative ml-auto">
+            <summary className="list-none cursor-pointer px-3 py-2 rounded text-sm text-gray-400 hover:text-gray-200 hover:bg-gray-800 select-none">
+              ⋯ {t('dup.more_actions')}
+            </summary>
+            <div className="absolute right-0 bottom-full mb-1 z-20 w-64 bg-gray-800 border border-gray-600 rounded-lg shadow-xl py-1">
+              {primary.onClick !== handleKeepAll && (selectionActive || secondary?.onClick !== handleKeepAll) && (
+                <button onClick={handleKeepAll} disabled={resolveMutation.isPending}
+                  className="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">
+                  {t('dup.keep_all')} ({members.length})
+                </button>
+              )}
+              {folders.length > 1 && folders.map(folder => {
+                const folderCount = members.filter(m => m.image && folderOf(m.image.file_path) === folder).length
+                const rejectCount = members.length - folderCount
+                return (
+                  <button
+                    key={folder}
+                    onClick={() => handleKeepFolderConfirm(folder)}
+                    disabled={resolveMutation.isPending || rejectCount === 0}
+                    className="block w-full text-left px-3 py-2 text-sm text-blue-300 hover:bg-gray-700 truncate"
+                    title={folder}
+                  >
+                    {t('dup.keep_folder')} …/{shortFolder(folder).split('/').pop()} ({t('dup.reject_count')} {rejectCount})
+                  </button>
+                )
+              })}
+              <button onClick={handleRejectAll} disabled={resolveMutation.isPending}
+                className="block w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-gray-700 border-t border-gray-700 mt-1">
+                {t('dup.reject_all')} ({members.length})
+              </button>
+            </div>
+          </details>
+        </div>
       </div>
     </div>
   )

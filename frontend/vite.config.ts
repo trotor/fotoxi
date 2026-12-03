@@ -38,7 +38,8 @@ export default defineConfig({
   ],
   server: {
     proxy: {
-      '/api': 'http://localhost:8001',
+      // FOTOXI_API points the dev server at another backend (e.g. a scratch copy).
+      '/api': { target: process.env.FOTOXI_API ?? 'http://localhost:8001', ws: true },
     },
   },
 })
