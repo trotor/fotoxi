@@ -2,6 +2,17 @@
 
 All notable changes to Fotoxi are documented here.
 
+## [0.5.0] - 2026-12-03
+
+### Security
+- **`fotoxi serve` now binds to `127.0.0.1` by default** (#66) — it used to listen on `0.0.0.0`, exposing the unauthenticated UI (browse, reject, settings) to every network the machine joined. Binding all interfaces now needs an explicit `--host 0.0.0.0` and prints a warning. For phone/remote access use `tailscale serve --bg 8001` (see `docs/mobile-pwa-tailscale.md`). (`fotoxi.py`, READMEs)
+- **Web pages can no longer drive the local API** — a new `LocalRequestGuard` middleware blocks two browser-based attacks on an app without login. *DNS rebinding:* requests are served only when the `Host` header is an IP literal, a single-label name (`localhost`, a MagicDNS short name), `*.localhost`, `*.local`, `*.ts.net`, or a name in the new `FOTOXI_TRUSTED_HOSTS` environment variable. *CSRF / cross-site WebSocket:* POST/PUT/PATCH/DELETE and the `/api/ws` handshake are refused when the browser's `Origin` is another site; requests without `Origin` (curl, the CLI) are unaffected. Before this, any visited web page could trigger body-less actions such as start/stop indexing or bulk-reject missing files. Responses also carry `X-Content-Type-Options: nosniff` and anti-framing headers. (`backend/api/security.py`, `main.py`)
+- **Dependencies** — FastAPI 0.165 / Starlette 1.10 (floor `starlette>=1.3.1` for PYSEC-2026-161/248/249/2280/2281), uvicorn 0.55, Pillow 13.0 (floor `Pillow>=13.0` for CVE-2026-96778/128066/128067 and GHSA-78g4-xqwv-q3g8 — Pillow parses every image in the library; pHashes and thumbnails were spot-checked identical on real HEIC and JPEG files) with pillow-heif 1.9, and patched anyio, certifi, idna and Mako; `pip-audit` now reports no known vulnerabilities. pytest ≥ 9.0.3. `python-multipart` is removed: nothing uses form uploads, so it was pure attack surface. Frontend: Vite 8.4, Tailwind 4.3, react-router 7.18.7 and a refreshed lockfile take `npm audit` from 28 findings (1 critical, 12 high) to 4 moderate, all in the build-time-only `workbox-build → glob` chain of `vite-plugin-pwa`. (`pyproject.toml`, `frontend/package*.json`)
+
+### Fixed
+- **Excluding a folder no longer rejects sibling folders, or the whole library** — `POST /folders/exclude` matched with a bare string prefix, so excluding `/photos/2020` also rejected `/photos/2020-old`, `_`/`%` in folder names acted as LIKE wildcards, and an empty or `/` path added `""` to `exclude_patterns` and rejected every image. Matching is now by path component with escaped wildcards, and empty, root and relative paths return 400. The Search folder filter had the same prefix bug and uses the same helper. (`queries.py`, `routes.py`)
+- **`version.json` was stuck at 0.4.12**, so the in-app "update available" check compared against a stale version. It is bumped with every release again.
+
 ## [0.4.18] - 2026-07-26
 
 ### Fixed

@@ -60,7 +60,9 @@ cd frontend && npm install && npm run build && cd ..
 
 # Käynnistä
 python fotoxi.py
-# Avaa http://localhost:8000
+# Avaa http://localhost:8001
+# Etäkäyttö puhelimelta: pidä oletus 127.0.0.1 ja käytä
+# `tailscale serve --bg 8001`, ks. docs/mobile-pwa-tailscale.md
 ```
 
 ## Komentorivi

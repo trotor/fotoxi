@@ -64,7 +64,9 @@ cd frontend && npm install && npm run build && cd ..
 
 # Start
 python fotoxi.py
-# Open http://localhost:8000
+# Open http://localhost:8001
+# Remote/phone access: keep the default 127.0.0.1 bind and use
+# `tailscale serve --bg 8001`, see docs/mobile-pwa-tailscale.md
 ```
 
 ## CLI

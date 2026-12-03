@@ -24,7 +24,13 @@ async def cmd_serve(args: argparse.Namespace) -> None:
 
     app = await create_app()
     port = args.port or 8001
-    host = args.host or "0.0.0.0"
+    host = args.host or "127.0.0.1"
+    if host in ("0.0.0.0", "::"):
+        print(
+            "WARNING: binding to all interfaces exposes Fotoxi, which has no login,\n"
+            "to every network this machine joins (home/cafe Wi-Fi). For remote access\n"
+            "prefer `tailscale serve --bg 8001` (see docs/mobile-pwa-tailscale.md)."
+        )
     print(f"Starting Fotoxi at http://{host}:{port}")
     config = uvicorn.Config(app, host=host, port=port, log_level="info")
     server = uvicorn.Server(config)
@@ -562,7 +568,11 @@ def main():
     # serve
     serve_p = subparsers.add_parser("serve", help="Start web UI server")
     serve_p.add_argument("-p", "--port", type=int, default=8001, help="Port (default 8001)")
-    serve_p.add_argument("--host", default="0.0.0.0", help="Bind address (default 0.0.0.0 = all interfaces)")
+    serve_p.add_argument(
+        "--host", default="127.0.0.1",
+        help="Bind address (default 127.0.0.1 = this machine only; 0.0.0.0 exposes the "
+             "unauthenticated UI to every network, prefer `tailscale serve`)",
+    )
 
     # add
     add_p = subparsers.add_parser("add", help="Add a source folder")

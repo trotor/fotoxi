@@ -87,6 +87,9 @@ async def create_app(config: Optional[Config] = None) -> FastAPI:
 
     app = FastAPI(title="Fotoxi", version=get_version())
 
+    from backend.api.security import LocalRequestGuard
+    app.add_middleware(LocalRequestGuard)
+
     # Store state on the app
     app.state.config = config
     app.state.session_factory = session_factory

@@ -11,6 +11,17 @@ from backend.db.models import DuplicateGroup, DuplicateGroupMember, Image
 from backend.grouping.scoring import pick_best
 
 
+def under_folder(column, folder: str):
+    """SQL condition: *column* is a path inside *folder*, at any depth.
+
+    A bare ``startswith(folder)`` also matched sibling folders that merely
+    share a prefix (``/photos/2020`` matched ``/photos/2020-old``), and LIKE
+    treated ``_`` and ``%`` in folder names as wildcards.
+    """
+    prefix = folder.rstrip("/") + "/"
+    return column.startswith(prefix, autoescape=True)
+
+
 async def search_images(
     session: AsyncSession,
     q: Optional[str] = None,
@@ -120,7 +131,7 @@ async def search_images(
 
     # Folder filter (prefix match on file_path)
     if folder:
-        stmt = stmt.where(Image.file_path.startswith(folder))
+        stmt = stmt.where(under_folder(Image.file_path, folder))
 
     # Full-text search via FTS5 (quote to prevent FTS5 operator injection)
     if q:

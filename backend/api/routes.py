@@ -17,6 +17,7 @@ from backend.db.queries import (
     resolve_duplicate_group,
     retry_errored,
     search_images,
+    under_folder,
     unresolve_duplicate_group,
 )
 from sqlalchemy import select
@@ -403,7 +404,12 @@ async def exclude_folder(request: Request, body: FolderExcludeRequest) -> Dict[s
     config = request.app.state.config
     session_factory = request.app.state.session_factory
 
-    folder_name = Path(body.path).name
+    folder = Path(body.path)
+    folder_name = folder.name
+    # An empty or root path would add "" to exclude_patterns and reject the
+    # whole library; a relative one would match nothing meaningful.
+    if not folder.is_absolute() or not folder_name:
+        raise HTTPException(status_code=400, detail="An absolute folder path is required")
     if folder_name not in config.exclude_patterns:
         config.exclude_patterns.append(folder_name)
 
@@ -411,7 +417,7 @@ async def exclude_folder(request: Request, body: FolderExcludeRequest) -> Dict[s
     async with session_factory() as session:
         result = await session.execute(
             select(Image).where(
-                Image.file_path.startswith(body.path),
+                under_folder(Image.file_path, body.path),
                 Image.status.notin_(["rejected", "missing"]),
             )
         )
