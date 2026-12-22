@@ -42,8 +42,10 @@ async def create_app(config: Optional[Config] = None) -> FastAPI:
         from alembic import command
         import os
         alembic_ini = Path(__file__).parent.parent / "alembic.ini"
-        if alembic_ini.exists():
+        # An in-memory database was just created with the current schema
+        if alembic_ini.exists() and config.db_path != ":memory:":
             alembic_cfg = AlembicConfig(str(alembic_ini))
+            alembic_cfg.attributes["db_path"] = config.db_path
             # Temporarily change to project root for alembic to find script_location
             old_cwd = os.getcwd()
             os.chdir(str(alembic_ini.parent))

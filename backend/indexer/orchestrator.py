@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.config import Config
 from backend.db.models import Image
+from backend.db.queries import AI_ERROR_PREFIX, ai_failed
 from backend.indexer.analyzer import analyze_image
 from backend.indexer.eviction import evict_file, is_cloud_path, is_icloud_path
 from backend.indexer.exif import extract_exif
@@ -26,6 +28,36 @@ from backend.indexer.thumbnailer import generate_thumbnail, extract_video_keyfra
 from backend.grouping.duplicates import find_duplicate_groups
 
 logger = logging.getLogger(__name__)
+
+# Statuses the user has chosen; indexing must never overwrite them.
+USER_DECISIONS = ("kept", "rejected")
+
+
+def remembered_decision(image: Image) -> Optional[str]:
+    """The user's decision about an image whose file has been missing (#65).
+
+    Rows marked missing before 0.6.2 have no remembered decision, but may still
+    carry its timestamp: undoing a decision clears it, going missing does not.
+    """
+    if image.decision_before_missing:
+        return image.decision_before_missing
+    if image.kept_at is None and image.rejected_at is None:
+        return None
+    if image.rejected_at is None:
+        return "kept"
+    if image.kept_at is None:
+        return "rejected"
+    return "kept" if image.kept_at > image.rejected_at else "rejected"
+
+
+def mark_ai_failed(image: Image, reason: str) -> None:
+    """Record a failed AI analysis without hiding the image.
+
+    A missing description does not make the photo unusable, so its status stays.
+    The message keeps the AI phase from retrying it on every run; it is listed on
+    the Indexing page, where a retry clears the message.
+    """
+    image.error_message = f"{AI_ERROR_PREFIX} {reason}"
 
 
 @dataclass
@@ -165,6 +197,13 @@ class IndexerOrchestrator:
                                 # process_file_hashes() refills file_hash for any status
                                 # except missing/error, so clearing it is always safe.
                                 existing.file_hash = None
+                            if existing.status == "missing":
+                                # The file is back: so is the user's decision about it.
+                                decision = remembered_decision(existing)
+                                existing.decision_before_missing = None
+                                if decision is not None:
+                                    existing.status = decision
+                                    existing.status_changed_at = datetime.datetime.utcnow()
                             # Only reset to pending if not a user decision (kept/rejected)
                             if existing.status not in ("kept", "rejected"):
                                 if changed_on_disk:
@@ -203,7 +242,6 @@ class IndexerOrchestrator:
         self.state.current_source_dir = ""
 
         # Mark files that are in DB but no longer on disk as "missing"
-        import datetime as _dt
         async with self.session_factory() as session:
             result = await session.execute(
                 select(Image).where(Image.status != "missing")
@@ -214,8 +252,11 @@ class IndexerOrchestrator:
                 if self._stop_event.is_set():
                     return changed_count + missing_count
                 if image.file_path not in found_paths:
+                    image.decision_before_missing = (
+                        image.status if image.status in USER_DECISIONS else None
+                    )
                     image.status = "missing"
-                    image.status_changed_at = _dt.datetime.utcnow()
+                    image.status_changed_at = datetime.datetime.utcnow()
                     missing_count += 1
                     logger.debug("scan: marked missing file: %s", image.file_path)
             await session.commit()
@@ -342,9 +383,10 @@ class IndexerOrchestrator:
                             img.dhash = hash_data.get("dhash")
                             img.file_hash = hash_data.get("file_hash")
 
-                        import datetime as _dt
-                        _now = _dt.datetime.utcnow()
-                        img.status = "indexed"
+                        _now = datetime.datetime.utcnow()
+                        # The user may have decided while the file was being read
+                        if img.status not in USER_DECISIONS:
+                            img.status = "indexed"
                         img.indexed_at = _now
                         img.updated_at = _now
                         await session.commit()
@@ -359,7 +401,8 @@ class IndexerOrchestrator:
                         result = await session.execute(select(Image).where(Image.id == image_id))
                         img = result.scalar_one_or_none()
                         if img is not None:
-                            img.status = "error"
+                            if img.status not in USER_DECISIONS:
+                                img.status = "error"
                             img.error_message = "Timeout - file too large or slow to download"
                             await session.commit()
 
@@ -373,7 +416,8 @@ class IndexerOrchestrator:
                         )
                         img = result.scalar_one_or_none()
                         if img is not None:
-                            img.status = "error"
+                            if img.status not in USER_DECISIONS:
+                                img.status = "error"
                             img.error_message = str(exc)
                             await session.commit()
 
@@ -730,6 +774,7 @@ class IndexerOrchestrator:
                 select(Image).where(
                     Image.ai_description.is_(None),
                     Image.status.in_(["pending", "indexed", "kept"]),
+                    ~ai_failed(),
                 )
             )
             candidates = result.scalars().all()
@@ -789,8 +834,6 @@ class IndexerOrchestrator:
                             return
 
                         if ai_result is not None:
-                            import datetime
-
                             desc = ai_result.get("description", "")
                             tags = ai_result.get("tags", [])
                             tags_json = json.dumps(tags) if tags else None
@@ -807,7 +850,9 @@ class IndexerOrchestrator:
                             img.ai_quality_score = ai_result.get("quality_score")
                             img.ai_model = self.config.ollama_model
                             _now = datetime.datetime.utcnow()
-                            img.status = "indexed"
+                            if img.status not in (*USER_DECISIONS, "missing"):
+                                img.status = "indexed"
+                            img.error_message = None
                             img.indexed_at = _now
                             img.updated_at = _now
                             # Log AI result
@@ -816,8 +861,7 @@ class IndexerOrchestrator:
                             if tag_str:
                                 self.state.log(f"   🏷 {tag_str}")
                         else:
-                            img.status = "error"
-                            img.error_message = "AI analysis returned no result"
+                            mark_ai_failed(img, "returned no result")
 
                         await session.commit()
 
@@ -833,8 +877,7 @@ class IndexerOrchestrator:
                         )
                         img = result.scalar_one_or_none()
                         if img is not None:
-                            img.status = "error"
-                            img.error_message = str(exc)
+                            mark_ai_failed(img, f"failed: {exc}")
                             await session.commit()
 
                 elapsed = time.monotonic() - start_time
@@ -1068,6 +1111,7 @@ class IndexerOrchestrator:
                     select(Image.id).where(
                         Image.ai_description.is_(None),
                         Image.status.in_(["indexed", "kept"]),
+                        ~ai_failed(),
                     ).limit(1)
                 )
                 has_ai_work = result.scalar_one_or_none() is not None

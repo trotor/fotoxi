@@ -288,3 +288,19 @@ def test_unreadable_reason_maps_edeadlk_to_cloud_only(tmp_path, monkeypatch):
         raise OSError(_errno.EDEADLK, "Resource deadlock avoided")
     monkeypatch.setattr(builtins, "open", deadlock)
     assert routes._unreadable_reason(f) == "cloud_only"
+
+
+async def test_startup_migrates_only_the_configured_database(tmp_path, monkeypatch):
+    """Migrations used to run against the default database, i.e. the real library."""
+    from alembic import command
+
+    from backend.config import Config
+    from backend.main import create_app
+
+    seen = []
+    monkeypatch.setattr(command, "upgrade", lambda cfg, rev: seen.append(cfg.attributes["db_path"]))
+    await create_app(config=Config(db_path=":memory:"))
+    assert seen == []
+    path = str(tmp_path / "other.db")
+    await create_app(config=Config(db_path=path))
+    assert seen == [path]

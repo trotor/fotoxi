@@ -69,6 +69,8 @@ class Image(Base):
 
     # Status
     status: Mapped[str] = mapped_column(Text, nullable=False, default="pending")
+    # kept/rejected, remembered while the file is missing from disk (#65)
+    decision_before_missing: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     custom_tag: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     rotation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

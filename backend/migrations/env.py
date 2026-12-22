@@ -26,7 +26,8 @@ def include_object(object, name, type_, reflected, compare_to):
 # Get DB path from our config
 app_config = Config()
 app_config.ensure_dirs()
-db_url = f"sqlite:///{app_config.db_path}"
+# The app passes the database it really uses; the CLI falls back to the default.
+db_url = f"sqlite:///{context.config.attributes.get('db_path', app_config.db_path)}"
 
 
 def run_migrations_offline() -> None:

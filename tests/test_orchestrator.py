@@ -741,3 +741,132 @@ def test_enable_cloud_downloads_sets_policy():
     libc = ctypes.CDLL(None)
     assert enable_cloud_downloads() is True
     assert libc.getiopolicy_np(3, 0) == 2
+
+
+# ---------------------------------------------------------------------------
+# User decisions survive indexing (#65)
+# ---------------------------------------------------------------------------
+
+
+async def _one_scanned_image(tmp_path):
+    images_dir = tmp_path / "photos"
+    images_dir.mkdir()
+    jpg = images_dir / "photo.jpg"
+    _make_jpeg(jpg)
+    config = Config(source_dirs=[str(images_dir)], thumbs_dir=str(tmp_path / "thumbs"))
+    session_factory = await _make_session_factory(tmp_path)
+    orchestrator = IndexerOrchestrator(config, session_factory)
+    await orchestrator.scan()
+    return jpg, session_factory, orchestrator
+
+
+async def _update(session_factory, **values):
+    async with session_factory() as session:
+        image = (await session.execute(select(Image))).scalars().one()
+        for key, value in values.items():
+            setattr(image, key, value)
+        await session.commit()
+
+
+async def _get(session_factory):
+    async with session_factory() as session:
+        return (await session.execute(select(Image))).scalars().one()
+
+
+@pytest.mark.parametrize("decision", ["kept", "rejected"])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_decision_survives_a_missing_file(tmp_path, decision, changed):
+    """Older decisions have no kept_at/rejected_at, so none is set here."""
+    jpg, session_factory, orchestrator = await _one_scanned_image(tmp_path)
+    await _update(session_factory, status=decision)
+
+    away = tmp_path / "away.jpg"
+    jpg.rename(away)
+    await orchestrator.scan()
+    await orchestrator.scan()  # still missing on a second run
+    assert (await _get(session_factory)).status == "missing"
+
+    away.rename(jpg)
+    if changed:
+        with open(jpg, "ab") as f:
+            f.write(b"x")
+    await orchestrator.scan()
+    image = await _get(session_factory)
+    assert image.status == decision
+    assert image.decision_before_missing is None
+
+
+async def test_undecided_missing_file_returns_as_pending(tmp_path):
+    jpg, session_factory, orchestrator = await _one_scanned_image(tmp_path)
+    away = tmp_path / "away.jpg"
+    jpg.rename(away)
+    await orchestrator.scan()
+    away.rename(jpg)
+    await orchestrator.scan()
+    assert (await _get(session_factory)).status == "pending"
+
+
+async def _run_ai(monkeypatch, orchestrator, outcome):
+    import backend.indexer.orchestrator as orch_mod
+
+    calls = []
+
+    def fake(**kwargs):
+        calls.append(kwargs)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    async def reachable():
+        return True
+
+    monkeypatch.setattr(orch_mod, "analyze_image", fake)
+    monkeypatch.setattr(orchestrator, "_check_ollama", reachable)
+    await orchestrator.process_ai()
+    return len(calls)
+
+
+@pytest.mark.parametrize("status", ["kept", "indexed"])
+@pytest.mark.parametrize("outcome", [{"description": "a cat", "tags": []}, None, OSError("boom")])
+async def test_ai_keeps_the_status(tmp_path, monkeypatch, status, outcome):
+    _, session_factory, orchestrator = await _one_scanned_image(tmp_path)
+    await _update(session_factory, status=status)
+
+    assert await _run_ai(monkeypatch, orchestrator, outcome) == 1
+    image = await _get(session_factory)
+    assert image.status == status
+    # Neither a described nor a failed image is analysed again
+    assert await _run_ai(monkeypatch, orchestrator, outcome) == 0
+
+
+async def test_failed_ai_is_listed_and_can_be_retried(tmp_path, monkeypatch):
+    from backend.db.queries import errors_summary, retry_errored
+
+    _, session_factory, orchestrator = await _one_scanned_image(tmp_path)
+    await _update(session_factory, status="kept")
+    await _run_ai(monkeypatch, orchestrator, None)
+
+    async with session_factory() as session:
+        cause = "AI analysis returned no result"
+        assert (await errors_summary(session))["causes"] == [{"cause": cause, "count": 1}]
+        assert await retry_errored(session, cause=cause) == 1
+    assert (await _get(session_factory)).status == "kept"
+    assert await _run_ai(monkeypatch, orchestrator, {"description": "a cat"}) == 1
+
+
+async def test_reject_during_metadata_is_not_overwritten(tmp_path, monkeypatch):
+    _, session_factory, orchestrator = await _one_scanned_image(tmp_path)
+    original = orchestrator._process_one_image_sync
+
+    def reject_meanwhile(*args):
+        import sqlite3
+        db = session_factory.kw["bind"].url.database
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE images SET status = 'rejected'")
+        return original(*args)
+
+    monkeypatch.setattr(orchestrator, "_process_one_image_sync", reject_meanwhile)
+    await orchestrator.process_metadata()
+    image = await _get(session_factory)
+    assert image.status == "rejected"
+    assert image.phash is not None

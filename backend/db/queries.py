@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 from typing import Optional
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.models import DuplicateGroup, DuplicateGroupMember, Image
@@ -466,16 +466,31 @@ async def bulk_resolve_duplicates(
     }
 
 
+# Start of ``error_message`` when only the AI analysis failed.
+AI_ERROR_PREFIX = "AI analysis"
+
+
+def ai_failed():
+    """SQL condition: the AI analysis of this image has failed."""
+    return func.coalesce(Image.error_message, "").startswith(AI_ERROR_PREFIX)
+
+
+def ai_failed_but_visible():
+    """SQL condition: a usable image that only lacks its AI description."""
+    return and_(Image.status.in_(["indexed", "kept"]), ai_failed())
+
+
 async def errors_summary(session: AsyncSession) -> dict:
     """Summarise processing failures.
 
-    Returns errored images grouped by their ``error_message`` (the cause,
+    Returns errored images, and visible ones whose AI analysis failed,
+    grouped by their ``error_message`` (the cause,
     highest count first) plus the total number of ``error`` and ``missing``
     images.
     """
     err_result = await session.execute(
         select(Image.error_message, func.count(Image.id))
-        .where(Image.status == "error")
+        .where(or_(Image.status == "error", ai_failed_but_visible()))
         .group_by(Image.error_message)
     )
     causes = [
@@ -498,9 +513,11 @@ async def retry_errored(session: AsyncSession, cause: Optional[str] = None) -> i
     """Reset errored images back to ``pending`` so the pipeline reprocesses them.
 
     With ``cause`` given, only images whose ``error_message`` matches are reset.
-    Clears ``error_message``. Returns the number of images reset.
+    An image that only lacks its AI description keeps its status and is picked
+    up by the AI phase. Clears ``error_message``. Returns the number of images
+    reset.
     """
-    stmt = select(Image).where(Image.status == "error")
+    stmt = select(Image).where(or_(Image.status == "error", ai_failed_but_visible()))
     if cause is not None:
         stmt = stmt.where(Image.error_message == cause)
     result = await session.execute(stmt)
@@ -508,8 +525,9 @@ async def retry_errored(session: AsyncSession, cause: Optional[str] = None) -> i
 
     now = datetime.datetime.utcnow()
     for img in images:
-        img.status = "pending"
         img.error_message = None
-        img.status_changed_at = now
+        if img.status == "error":
+            img.status = "pending"
+            img.status_changed_at = now
     await session.commit()
     return len(images)

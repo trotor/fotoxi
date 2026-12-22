@@ -2,6 +2,15 @@
 
 All notable changes to Fotoxi are documented here.
 
+## [0.6.2] - 2026-12-23
+
+### Fixed
+- **Keep/reject decisions survive a file going missing and coming back** (#65) — the scan overwrote `kept`/`rejected` with `missing`, so after a OneDrive or Google Drive hiccup a rejected photo returned to Search and a kept one lost its keep. The decision is now remembered in the new `decision_before_missing` column and restored with the file. (`orchestrator.py`, `models.py`)
+- **AI analysis no longer overwrites a decision** — it set every analysed photo to `indexed`, also a kept one or one rejected while the analysis was running. Metadata processing had the same gap. (`orchestrator.py`)
+- **A failed AI analysis no longer hides the photo** — it was marked `error`, which removed it from Search, although only the description was missing. Now it stays visible, is not re-analysed on every run, and is still listed on the Indexing page, where it can be retried. (`orchestrator.py`, `queries.py`)
+- **Starting the app with another database no longer migrates the default one** — migrations always ran against `data/fotoxi.db`, so running the test suite altered the real library. (`main.py`, `migrations/env.py`)
+- The database migration repairs existing rows: lost decisions are restored from their timestamps, photos hidden by an AI failure return to Search, and those whose metadata was never read are queued for the next indexing run.
+
 ## [0.6.1] - 2026-12-03
 
 ### Fixed
